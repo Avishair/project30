@@ -1,0 +1,588 @@
+// PROJECT 30 — financial engine. Pure functions, no DOM, no storage.
+// "state" is a plain snapshot: { settings, categories, transactions, recurring,
+//   commitments, anchors, budgets, methods, marks, goals, rules }
+// All money values are numbers in ILS. Transaction amounts are positive; the
+// direction comes from the transaction kind.
+
+import { addDays, addMonths, dateInMonth, diffDays, dayOfWeek, isoOfInstant, maxISO } from './dates.js';
+
+const r2 = (n) => Math.round(n * 100) / 100;
+
+// ---------- Kinds ----------
+// budget: +1 counts as spending, -1 reduces spending, 0 not in budget
+// bank:   +1 money in, -1 money out (only when the payment method touches the bank)
+// income: counts as regular income
+export const KINDS = {
+  expense:            { label: 'הוצאה',               budget: 1,  bank: -1, income: false },
+  refund:             { label: 'החזר / זיכוי',         budget: -1, bank: 1,  income: false },
+  income:             { label: 'הכנסה',               budget: 0,  bank: 1,  income: true,  alwaysBank: true },
+  gift:               { label: 'מתנה / חד־פעמי',       budget: 0,  bank: 1,  income: false, alwaysBank: true },
+  reimbursement:      { label: 'החזר הוצאה משותפת',     budget: -1, bank: 1,  income: false, alwaysBank: true },
+  card_bill:          { label: 'חיוב כרטיס אשראי',      budget: 0,  bank: -1, income: false, alwaysBank: true },
+  savings_deposit:    { label: 'הפקדה לחיסכון',        budget: 0,  bank: -1, income: false, alwaysBank: true, savings: 1 },
+  savings_withdrawal: { label: 'משיכה מחיסכון',        budget: 0,  bank: 1,  income: false, alwaysBank: true, savings: -1 },
+  transfer_in:        { label: 'העברה נכנסת',          budget: 0,  bank: 1,  income: false, alwaysBank: true },
+  transfer_out:       { label: 'העברה יוצאת',          budget: 0,  bank: -1, income: false, alwaysBank: true },
+  cash_withdrawal:    { label: 'משיכת מזומן',          budget: 0,  bank: -1, income: false, alwaysBank: true },
+};
+
+export const METHOD_TYPES = {
+  bank: 'עו״ש (הוראת קבע / העברה / צ׳ק)',
+  debit: 'כרטיס דביט (יורד מהעו״ש)',
+  credit: 'כרטיס אשראי (נצבר לחיוב חודשי)',
+  cash: 'מזומן',
+};
+
+export function methodType(state, methodId) {
+  const m = (state.methods || []).find((x) => x.id === methodId);
+  return m ? m.type : 'bank';
+}
+
+export function personalAmount(tx) {
+  const share = tx.personalShare == null || tx.personalShare === '' ? tx.amount : Number(tx.personalShare);
+  return Number.isFinite(share) ? share : tx.amount;
+}
+
+// ---------- Cycles & weeks ----------
+export function cycleOf(iso, startDay = 5) {
+  const [y, m, d] = iso.split('-').map(Number);
+  let cy = y, cm = m;
+  const startThisMonth = dateInMonth(y, m, startDay);
+  if (iso < startThisMonth) { cm -= 1; if (cm === 0) { cm = 12; cy -= 1; } }
+  return cycleByKey(`${cy}-${String(cm).padStart(2, '0')}`, startDay);
+}
+
+export function cycleByKey(key, startDay = 5) {
+  const [y, m] = key.split('-').map(Number);
+  const start = dateInMonth(y, m, startDay);
+  const nm = m === 12 ? 1 : m + 1, ny = m === 12 ? y + 1 : y;
+  const end = addDays(dateInMonth(ny, nm, startDay), -1);
+  return { key, start, end, days: diffDays(start, end) + 1 };
+}
+
+export function shiftCycleKey(key, n) {
+  const [y, m] = key.split('-').map(Number);
+  const t = y * 12 + (m - 1) + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+}
+
+export function weekOf(iso, weekStart = 0) {
+  const dow = dayOfWeek(iso);
+  const back = (dow - weekStart + 7) % 7;
+  const start = addDays(iso, -back);
+  return { start, end: addDays(start, 6) };
+}
+
+// ---------- Budget ----------
+// Returns how a transaction is distributed over budget cycles.
+export function budgetSlices(tx, startDay = 5) {
+  const k = KINDS[tx.kind];
+  if (!k || k.budget === 0 || !tx.categoryId) return [];
+  const sign = k.budget;
+  const amt = personalAmount(tx);
+  const n = Math.max(1, Number(tx.installments) || 1);
+  // Imported installment rows already represent one installment: book by charge date.
+  if (tx.installmentNo) {
+    const d = tx.chargeDate || tx.date;
+    return [{ cycleKey: cycleOf(d, startDay).key, date: d, categoryId: tx.categoryId, amount: r2(sign * amt) }];
+  }
+  if (n === 1) return [{ cycleKey: cycleOf(tx.date, startDay).key, date: tx.date, categoryId: tx.categoryId, amount: r2(sign * amt) }];
+  const per = r2(amt / n);
+  const out = [];
+  let rest = amt;
+  for (let i = 0; i < n; i++) {
+    const d = addMonths(tx.date, i);
+    const a = i === n - 1 ? r2(rest) : per;
+    rest -= per;
+    out.push({ cycleKey: cycleOf(d, startDay).key, date: d, categoryId: tx.categoryId, amount: r2(sign * a) });
+  }
+  return out;
+}
+
+export function defaultBudgetItems(state) {
+  const items = {};
+  for (const c of state.categories || []) if (!c.archived) items[c.id] = Number(c.budget) || 0;
+  return items;
+}
+
+// A saved snapshot wins; otherwise current category defaults.
+export function budgetFor(state, cycleKey) {
+  const snap = (state.budgets || {})[cycleKey];
+  if (snap && snap.items) return { items: { ...snap.items }, rollover: { ...(snap.rollover || {}) }, saved: true };
+  return { items: defaultBudgetItems(state), rollover: {}, saved: false };
+}
+
+export function spendingByCategory(state, cycleKey, { from, to } = {}) {
+  const sd = state.settings.cycleStartDay;
+  const map = {};
+  for (const tx of state.transactions || []) {
+    for (const s of budgetSlices(tx, sd)) {
+      if (s.cycleKey !== cycleKey) continue;
+      if (from && s.date < from) continue;
+      if (to && s.date > to) continue;
+      map[s.categoryId] = r2((map[s.categoryId] || 0) + s.amount);
+    }
+  }
+  return map;
+}
+
+function categoryTree(state) {
+  const cats = (state.categories || []).filter((c) => !c.archived);
+  return cats;
+}
+
+export function budgetSummary(state, today) {
+  const sd = state.settings.cycleStartDay;
+  const cyc = cycleOf(today, sd);
+  const prev = cycleByKey(shiftCycleKey(cyc.key, -1), sd);
+  const { items, rollover } = budgetFor(state, cyc.key);
+  const spent = spendingByCategory(state, cyc.key);
+  const spentPrev = spendingByCategory(state, prev.key);
+  const elapsed = diffDays(cyc.start, today) + 1;
+  const rows = [];
+  for (const c of categoryTree(state)) {
+    const planned = r2((items[c.id] || 0) + (rollover[c.id] || 0));
+    const used = spent[c.id] || 0;
+    const left = r2(planned - used);
+    // Pace forecast only for variable categories with enough elapsed days.
+    let forecastEnd = null;
+    if (c.group === 'variable' && elapsed >= 7 && used > 0) forecastEnd = r2((used / elapsed) * cyc.days);
+    else if (c.group === 'fixed') forecastEnd = Math.max(used, planned);
+    rows.push({
+      id: c.id, name: c.name, group: c.group, essential: !!c.essential, parentId: c.parentId || null,
+      planned, spent: used, left, pct: planned > 0 ? used / planned : (used > 0 ? 1 : 0),
+      prevSpent: spentPrev[c.id] || 0, over: used > planned ? r2(used - planned) : 0,
+      forecastEnd, forecastOver: forecastEnd != null && forecastEnd > planned && used <= planned ? r2(forecastEnd - planned) : 0,
+    });
+  }
+  // Uncategorised spending is shown, not hidden.
+  let uncategorised = 0;
+  for (const tx of state.transactions || []) {
+    const k = KINDS[tx.kind];
+    if (k && k.budget === 1 && !tx.categoryId && cycleOf(tx.date, sd).key === cyc.key) uncategorised += personalAmount(tx);
+  }
+  const sum = (f) => r2(rows.reduce((a, r) => a + f(r), 0));
+  const totalPlanned = sum((r) => r.planned);
+  const totalSpent = r2(sum((r) => r.spent) + uncategorised);
+  const variablePlanned = sum((r) => (r.group === 'variable' ? r.planned : 0));
+  const wk = weekOf(today, state.settings.weekStart || 0);
+  const weekSpentMap = spendingByCategory(state, cyc.key, { from: wk.start, to: wk.end });
+  const varIds = new Set(rows.filter((r) => r.group === 'variable').map((r) => r.id));
+  let weekSpent = 0;
+  for (const [id, v] of Object.entries(weekSpentMap)) if (varIds.has(id)) weekSpent += v;
+  const weeklyAllowance = r2((variablePlanned * 7) / cyc.days);
+  return {
+    cycle: cyc, rows, uncategorised: r2(uncategorised), totalPlanned, totalSpent,
+    totalLeft: r2(totalPlanned - totalSpent), variablePlanned,
+    week: { ...wk, allowance: weeklyAllowance, spent: r2(weekSpent), left: r2(weeklyAllowance - weekSpent) },
+    budgetSaved: budgetFor(state, cyc.key).saved,
+  };
+}
+
+// ---------- Income ----------
+export function monthlyIncome(state) {
+  let total = 0;
+  for (const r of state.recurring || []) {
+    if (!r.active || r.kind !== 'income') continue;
+    total += (Number(r.amount) || 0) / (Number(r.everyMonths) || 1);
+  }
+  return r2(total);
+}
+
+export function plannedSurplus(state, today) {
+  const sd = state.settings.cycleStartDay;
+  const { items } = budgetFor(state, cycleOf(today, sd).key);
+  const planned = Object.values(items).reduce((a, b) => a + b, 0);
+  return { income: monthlyIncome(state), planned: r2(planned), surplus: r2(monthlyIncome(state) - planned) };
+}
+
+// ---------- Bank balance ----------
+export function currentAnchor(state) {
+  const list = (state.anchors || []).slice().sort((a, b) => (a.at < b.at ? 1 : -1));
+  return list[0] || null;
+}
+
+export function bankEffect(tx, state) {
+  const k = KINDS[tx.kind];
+  if (!k) return null;
+  const mt = methodType(state, tx.methodId);
+  if (!k.alwaysBank && !(mt === 'bank' || mt === 'debit')) return null;
+  const date = tx.postDate || tx.date;
+  return { date, amount: r2(k.bank * tx.amount) };
+}
+
+// Is the transaction already reflected in the balance the user typed?
+export function includedInAnchor(tx, anchor, tz) {
+  if (!anchor) return true;
+  if (tx.bankIncluded === true) return true;
+  if (tx.bankIncluded === false) return false;
+  const aDate = isoOfInstant(anchor.at, tz);
+  const date = tx.postDate || tx.date;
+  if (date < aDate) return true;
+  if (date > aDate) return false;
+  return (tx.createdAt || 0) <= anchor.at;
+}
+
+export function estimatedBalance(state, today) {
+  const anchor = currentAnchor(state);
+  if (!anchor) return null;
+  const tz = state.settings.timezone;
+  let bal = anchor.amount, count = 0;
+  for (const tx of state.transactions || []) {
+    const e = bankEffect(tx, state);
+    if (!e || e.date > today) continue;
+    if (includedInAnchor(tx, anchor, tz)) continue;
+    bal += e.amount; count++;
+  }
+  return { anchor, balance: r2(bal), movementsSince: count };
+}
+
+// ---------- Recurring ----------
+export function occurrenceKey(rec, date) { return `${rec.id}@${date}`; }
+
+export function occurrences(rec, from, to) {
+  if (!rec.active) return [];
+  const out = [];
+  const every = Math.max(1, Number(rec.everyMonths) || 1);
+  const start = rec.startDate || from;
+  const [sy, sm] = start.split('-').map(Number);
+  let i = 0;
+  while (i < 400) {
+    const t = sy * 12 + (sm - 1) + i * every;
+    const d = dateInMonth(Math.floor(t / 12), (t % 12) + 1, Number(rec.day) || 1);
+    i++;
+    if (d < start) continue;
+    if (d > to) break;
+    if (rec.endDate && d > rec.endDate) break;
+    if (d >= from) out.push(d);
+  }
+  return out;
+}
+
+function occurrenceDone(state, key) {
+  if ((state.marks || {})[key]) return true;
+  return (state.transactions || []).some((t) => t.linkKey === key);
+}
+
+export function recurringTouchesBank(rec, state) {
+  if (rec.kind === 'income') return true;
+  const mt = methodType(state, rec.methodId);
+  return mt === 'bank' || mt === 'debit';
+}
+
+export function nextSalary(state, today) {
+  let best = null;
+  for (const r of state.recurring || []) {
+    if (!r.active || r.kind !== 'income' || !r.isSalary) continue;
+    for (const d of occurrences(r, today, addDays(today, 70))) {
+      if (occurrenceDone(state, occurrenceKey(r, d))) continue;
+      if (!best || d < best.date) best = { date: d, amount: Number(r.amount), rec: r };
+      break;
+    }
+  }
+  return best;
+}
+
+// ---------- Forecast ----------
+export const SCENARIOS = {
+  optimistic: { label: 'אופטימי', factor: 0.85 },
+  realistic: { label: 'ריאלי', factor: 1 },
+  conservative: { label: 'שמרני', factor: 1.15 },
+};
+
+export function forecast(state, { today, horizon, scenario = 'realistic', includeEstimates = false, extra = [] }) {
+  const eb = estimatedBalance(state, today);
+  if (!eb) return { unknown: true };
+  const tz = state.settings.timezone;
+  const anchorDate = isoOfInstant(eb.anchor.at, tz);
+  const sd = state.settings.cycleStartDay;
+  const events = [];
+
+  // One-off commitments
+  for (const c of state.commitments || []) {
+    if (c.status !== 'open') continue;
+    const sign = c.kind === 'income' ? 1 : -1;
+    const due = c.dueDate || null;
+    const date = !due || due < today ? today : due;
+    if (date > horizon) continue;
+    events.push({ date, amount: r2(sign * Number(c.amount)), label: c.name, source: 'commitment', id: c.id, kind: 'known',
+      note: !due ? 'ללא תאריך — נספר מיידית' : due < today ? 'מועד עבר, טרם סומן כשולם' : '' });
+  }
+  // Recurring bank items
+  for (const r of state.recurring || []) {
+    if (!r.active || !recurringTouchesBank(r, state)) continue;
+    const sign = r.kind === 'income' ? 1 : -1;
+    for (const d of occurrences(r, anchorDate, horizon)) {
+      const key = occurrenceKey(r, d);
+      if (occurrenceDone(state, key)) continue;
+      const date = d < today ? today : d;
+      events.push({ date, amount: r2(sign * Number(r.amount)), label: r.name, source: 'recurring', id: key, kind: 'known',
+        note: d < today ? 'מועד עבר, טרם סומן' : (r.estimated ? 'סכום משוער' : '') });
+    }
+  }
+  // Future-dated transactions
+  for (const tx of state.transactions || []) {
+    const e = bankEffect(tx, state);
+    if (!e || e.date <= today || e.date > horizon) continue;
+    if (includedInAnchor(tx, eb.anchor, tz)) continue;
+    events.push({ date: e.date, amount: e.amount, label: tx.merchant || KINDS[tx.kind].label, source: 'transaction', id: tx.id, kind: 'known', note: '' });
+  }
+  for (const x of extra) events.push({ ...x, kind: x.kind || 'known', source: x.source || 'extra' });
+
+  // Estimated consumption
+  const factor = (SCENARIOS[scenario] || SCENARIOS.realistic).factor;
+  if (includeEstimates) {
+    const linked = new Set((state.categories || []).filter((c) => c.linkedRecurringId).map((c) => c.id));
+    let cyc = cycleOf(today, sd);
+    let guard = 0;
+    while (cyc.start <= horizon && guard++ < 24) {
+      const { items, rollover } = budgetFor(state, cyc.key);
+      const spent = spendingByCategory(state, cyc.key);
+      let remaining = 0;
+      for (const c of state.categories || []) {
+        if (c.archived || linked.has(c.id)) continue;
+        const planned = (items[c.id] || 0) + (rollover[c.id] || 0);
+        remaining += Math.max(0, planned - (spent[c.id] || 0));
+      }
+      const from = maxISO(cyc.start, today);
+      const to = cyc.end < horizon ? cyc.end : horizon;
+      const daysLeft = diffDays(from, cyc.end) + 1;
+      const perDay = (remaining * factor) / daysLeft;
+      if (perDay > 0) for (let d = from; d <= to; d = addDays(d, 1)) {
+        events.push({ date: d, amount: r2(-perDay), label: 'אומדן צריכה לפי התקציב', source: 'estimate', kind: 'estimate', note: '' });
+      }
+      cyc = cycleByKey(shiftCycleKey(cyc.key, 1), sd);
+    }
+  }
+
+  events.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount));
+  // Daily series
+  const series = [];
+  let bal = eb.balance, i = 0;
+  for (let d = today; d <= horizon; d = addDays(d, 1)) {
+    while (i < events.length && events[i].date === d) { bal = r2(bal + events[i].amount); i++; }
+    series.push({ date: d, balance: bal });
+  }
+  const limit = Number(state.settings.overdraftLimit) || 0;
+  let min = series[0] || { date: today, balance: eb.balance };
+  for (const p of series) if (p.balance < min.balance) min = p;
+  const salary = nextSalary(state, today);
+  let beforeSalary = null;
+  if (salary && salary.date <= addDays(horizon, 1)) {
+    const pts = series.filter((p) => p.date < salary.date);
+    const minBefore = pts.length ? pts.reduce((m, p) => (p.balance < m.balance ? p : m), pts[0]) : { date: today, balance: eb.balance };
+    beforeSalary = { salaryDate: salary.date, lowest: minBefore.balance, lowestDate: minBefore.date, endBalance: pts.length ? pts[pts.length - 1].balance : eb.balance };
+  }
+  // Overdraft exit: first date from which balance stays >= 0 through the horizon.
+  let exitDate = null;
+  const inOverdraftNow = eb.balance < 0 || series.some((p) => p.balance < 0);
+  if (inOverdraftNow) {
+    for (let j = series.length - 1; j >= 0; j--) {
+      if (series[j].balance < 0) { exitDate = j + 1 < series.length ? series[j + 1].date : null; break; }
+    }
+  }
+  return {
+    unknown: false, start: eb, events, series, min, beforeSalary, salary,
+    overLimit: series.find((p) => p.balance < -limit) || null,
+    negative: series.find((p) => p.balance < 0) || null,
+    exitOverdraft: inOverdraftNow ? exitDate : 'none', limit, scenario, includeEstimates,
+  };
+}
+
+// ---------- Savings & goals ----------
+export function savingsBalance(state) {
+  let bal = Number(state.settings.savingsOpening) || 0;
+  for (const tx of state.transactions || []) {
+    const k = KINDS[tx.kind];
+    if (k && k.savings) bal += k.savings * tx.amount;
+  }
+  return r2(bal);
+}
+
+export const METRIC_SOURCES = {
+  manual: 'עדכון ידני',
+  emergency_fund: 'יתרת חיסכון בפועל',
+  net_salary: 'שכר נטו נוכחי (מההגדרות)',
+  gross_salary: 'שכר ברוטו נוכחי (מההגדרות)',
+  overdraft: 'יציאה מהמינוס (הנקודה הנמוכה עד המשכורת)',
+  none: 'לא מדיד מספרית',
+};
+
+export function goalMetric(goal, state, today) {
+  const src = goal.metricSource || 'none';
+  const target = goal.targetValue === '' || goal.targetValue == null ? null : Number(goal.targetValue);
+  let current = null;
+  if (src === 'manual') current = goal.currentValue === '' || goal.currentValue == null ? null : Number(goal.currentValue);
+  if (src === 'emergency_fund') current = savingsBalance(state);
+  if (src === 'net_salary') current = Number(state.settings.salary?.currentNet) || null;
+  if (src === 'gross_salary') current = Number(state.settings.salary?.currentGross) || null;
+  if (src === 'overdraft') {
+    // Use the lowest point expected before the next salary (known obligations),
+    // so an uncharged rent payment does not look like "out of overdraft".
+    const eb = estimatedBalance(state, today);
+    current = eb ? eb.balance : null;
+    if (eb) {
+      const sal = nextSalary(state, today);
+      const fc = forecast(state, { today, horizon: sal ? addDays(sal.date, -1) : addDays(today, 31) });
+      if (!fc.unknown) current = Math.min(eb.balance, fc.min.balance);
+    }
+    const base = Number(goal.baseline);
+    if (current == null || !Number.isFinite(base) || base >= 0) return { current, target: 0, pct: null };
+    const pct = Math.max(0, Math.min(1, (current - base) / (0 - base)));
+    return { current, target: 0, pct };
+  }
+  if (src === 'none' || current == null || target == null || !Number.isFinite(target) || target === 0) {
+    return { current, target, pct: null };
+  }
+  const base = Number(goal.baseline) || 0;
+  const pct = Math.max(0, Math.min(1, (current - base) / (target - base)));
+  return { current, target, pct };
+}
+
+// ---------- Purchase check ----------
+export function affordCheck(state, today, { amount, categoryId, date, methodId, installments = 1 }) {
+  amount = Number(amount);
+  const sd = state.settings.cycleStartDay;
+  const tx = { kind: 'expense', amount, categoryId, date, methodId, installments };
+  const slices = budgetSlices(tx, sd);
+  const cyc = cycleOf(date, sd);
+  const thisCycleAmount = slices.filter((s) => s.cycleKey === cyc.key).reduce((a, s) => a + s.amount, 0);
+  const summary = budgetSummary(state, date >= today ? date : today);
+  const row = summary.rows.find((r) => r.id === categoryId);
+  const catLeftAfter = row ? r2(row.left - thisCycleAmount) : null;
+  const isVariable = row && row.group === 'variable';
+  const inWeek = date >= summary.week.start && date <= summary.week.end;
+  const weekLeftAfter = isVariable && inWeek ? r2(summary.week.left - thisCycleAmount) : summary.week.left;
+  const monthLeftAfter = r2(summary.totalLeft - thisCycleAmount);
+
+  const salary = nextSalary(state, today);
+  const horizon = salary ? addDays(salary.date, -1) : addDays(today, 31);
+  const mt = methodType(state, methodId);
+  const extra = [];
+  if (mt === 'bank' || mt === 'debit') extra.push({ date: date < today ? today : date, amount: -amount, label: 'הרכישה הנבדקת' });
+  else if (mt === 'credit') {
+    const day = Number(state.settings.creditChargeDay) || null;
+    let d = date;
+    if (day) { d = dateInMonth(+date.slice(0, 4), +date.slice(5, 7), day); if (d <= date) d = addMonths(d, 1); }
+    const n = Math.max(1, Number(installments) || 1);
+    for (let i = 0; i < n; i++) extra.push({ date: addMonths(d < today ? today : d, i), amount: -r2(amount / n), label: 'הרכישה הנבדקת (אשראי)' });
+  }
+  const base = forecast(state, { today, horizon, includeEstimates: true });
+  const withIt = forecast(state, { today, horizon, includeEstimates: true, extra });
+  let bank = null;
+  if (!base.unknown) {
+    bank = {
+      lowestBefore: base.min.balance, lowestAfter: withIt.min.balance, lowestDate: withIt.min.date,
+      overLimitAfter: !!withIt.overLimit, negativeAfter: !!withIt.negative, limit: base.limit,
+      creditTimingUnknown: mt === 'credit' && !state.settings.creditChargeDay,
+    };
+  }
+  const surplus = plannedSurplus(state, today);
+  const overBudgetPart = row ? Math.max(0, thisCycleAmount - Math.max(0, row.left)) : thisCycleAmount;
+  const surplusAfter = r2(surplus.surplus - overBudgetPart);
+
+  // Committed essentials between now and the salary
+  const essentialsAtRisk = bank && bank.overLimitAfter && !base.overLimit;
+
+  let verdict, tone;
+  if (essentialsAtRisk) {
+    verdict = 'הרכישה עלולה לפגוע בכיסוי התחייבות קרובה: לפי התחזית היתרה תחרוג ממסגרת המינוס לפני המשכורת.'; tone = 'danger';
+  } else if (bank && bank.overLimitAfter) {
+    verdict = 'כבר לפני הרכישה, התחזית (כולל אומדן צריכה) חורגת ממסגרת המינוס לפני המשכורת. הרכישה תגדיל את החריגה.'; tone = 'danger';
+  } else if (catLeftAfter != null && catLeftAfter < 0) {
+    verdict = 'הרכישה תיצור חריגה מתקציב הקטגוריה.'; tone = 'warn';
+  } else if (bank && bank.lowestAfter < 0 && bank.lowestBefore >= 0) {
+    verdict = 'הרכישה אפשרית, אך תכניס את החשבון למינוס לפני המשכורת.'; tone = 'warn';
+  } else if ((isVariable && inWeek && weekLeftAfter < 0) || monthLeftAfter < 0) {
+    verdict = 'הרכישה אפשרית, אך מצמצמת את מרווח הביטחון.'; tone = 'warn';
+  } else {
+    verdict = 'הרכישה במסגרת התקציב.'; tone = 'ok';
+  }
+  return { verdict, tone, catLeftAfter, weekLeftAfter, monthLeftAfter, bank, surplusBefore: surplus.surplus, surplusAfter, category: row || null, salary };
+}
+
+// ---------- Alerts ----------
+export function alerts(state, today) {
+  const on = state.settings.alerts || {};
+  const out = [];
+  const enabled = (k) => on[k] !== false;
+  const salary = nextSalary(state, today);
+  const horizon = salary ? addDays(salary.date, -1) : addDays(today, 31);
+  const fc = forecast(state, { today, horizon, includeEstimates: false });
+  if (!fc.unknown && enabled('coverage')) {
+    if (fc.overLimit) out.push({ level: 'danger', type: 'coverage', text: `לפי ההתחייבויות הידועות, היתרה צפויה לחרוג ממסגרת המינוס ב־${fmtDate(fc.overLimit.date)}.`, to: '#/fin/flow' });
+    else if (fc.negative && fc.start.balance >= 0) out.push({ level: 'warn', type: 'coverage', text: `היתרה צפויה לרדת למינוס ב־${fmtDate(fc.negative.date)}.`, to: '#/fin/flow' });
+  }
+  if (enabled('upcoming')) {
+    const soon = addDays(today, 3);
+    for (const c of state.commitments || []) {
+      if (c.status === 'open' && c.dueDate && c.dueDate <= soon) out.push({ level: 'info', type: 'upcoming', text: `${c.name}: ${fmtMoney(c.amount)} ${c.dueDate < today ? 'באיחור — האם כבר שולם?' : 'ב־' + fmtDate(c.dueDate)}`, to: '#/fin/commit' });
+    }
+    if (!fc.unknown) for (const e of fc.events) if (e.source === 'recurring' && e.date <= soon && e.amount < 0) out.push({ level: 'info', type: 'upcoming', text: `${e.label}: ${fmtMoney(-e.amount)} ב־${fmtDate(e.date)}`, to: '#/fin/flow' });
+  }
+  if (enabled('budget')) {
+    const bs = budgetSummary(state, today);
+    for (const r of bs.rows) {
+      if (r.over > 0) out.push({ level: 'warn', type: 'budget', text: `חריגה של ${fmtMoney(r.over)} בקטגוריה ${r.name}.`, to: '#/fin/budget' });
+      else if (r.forecastOver > 0) out.push({ level: 'info', type: 'budget', text: `בקצב הנוכחי צפויה חריגה של כ־${fmtMoney(r.forecastOver)} ב${r.name}.`, to: '#/fin/budget' });
+    }
+  }
+  if (enabled('milestones')) {
+    const soon = addDays(today, 7);
+    for (const g of state.goals || []) {
+      if (g.status === 'archived' || g.status === 'done') continue;
+      for (const m of g.milestones || []) if (!m.done && m.date && m.date <= soon) {
+        out.push({ level: m.date < today ? 'warn' : 'info', type: 'milestones', text: `${m.title} — ${m.date < today ? 'עבר המועד' : fmtDate(m.date)}`, to: '#/goals' });
+      }
+    }
+  }
+  if (enabled('backup')) {
+    const days = Number(state.settings.backupReminderDays) || 14;
+    const last = state.settings.lastBackupAt;
+    if (!last || diffDays(isoOfInstant(last, state.settings.timezone), today) >= days) out.push({ level: 'info', type: 'backup', text: last ? 'עבר זמן מאז הגיבוי האחרון. מומלץ לגבות.' : 'עדיין לא בוצע גיבוי מוצפן לקובץ.', to: '#/backup' });
+  }
+  if (enabled('goals')) {
+    for (const g of state.goals || []) {
+      if (g.status !== 'active') continue;
+      const m = goalMetric(g, state, today);
+      if (m.pct === 1 && !g.reachedNotified) out.push({ level: 'ok', type: 'goals', text: `הגעת ליעד: ${g.name}.`, to: '#/goals' });
+    }
+  }
+  return out;
+}
+
+// ---------- Formatting (shared with UI) ----------
+const nf0 = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 0 });
+const nf2 = new Intl.NumberFormat('he-IL', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+export function fmtMoney(n, { sign = false, decimals = false } = {}) {
+  if (n == null || !Number.isFinite(Number(n))) return '—';
+  const v = Number(n);
+  const s = (decimals ? nf2 : nf0).format(Math.abs(v));
+  const minus = v < 0 ? '−' : sign && v > 0 ? '+' : '';
+  return `${minus}${s} ₪`;
+}
+export function fmtDate(iso, opts = {}) {
+  if (!iso) return '—';
+  const [y, m, d] = iso.split('-');
+  return opts.year ? `${+d}.${+m}.${y}` : `${+d}.${+m}`;
+}
+
+// ---------- Fingerprints & classification ----------
+export function normMerchant(s) {
+  return String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 14);
+}
+export function fingerprint(tx) {
+  return `${tx.date}|${Number(tx.amount).toFixed(2)}|${normMerchant(tx.merchant)}|${tx.installmentNo ? tx.chargeDate || '' : ''}`;
+}
+
+export function classify(merchant, amount, rules) {
+  const m = String(merchant || '').toLowerCase();
+  for (const r of rules || []) {
+    if (r.disabled || !r.match) continue;
+    if (!m.includes(String(r.match).toLowerCase())) continue;
+    if (r.amountMin != null && r.amountMin !== '' && amount < Number(r.amountMin)) continue;
+    if (r.amountMax != null && r.amountMax !== '' && amount > Number(r.amountMax)) continue;
+    return { categoryId: r.categoryId || null, kind: r.kind || null, needsReview: !!r.needsReview, ruleId: r.id };
+  }
+  return null;
+}

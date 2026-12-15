@@ -1,0 +1,320 @@
+// Local, in-browser parsing of bank / credit-card exports. Nothing is uploaded.
+// Supports CSV/TSV text, pasted tables, HTML-table ".xls" exports and .xlsx files.
+
+import { classify, fingerprint, normMerchant } from './finance.js';
+import { isValidISO } from './dates.js';
+
+// ---------- Decoding ----------
+export function decodeBytes(bytes) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^﻿/, ''); }
+  catch { return new TextDecoder('windows-1255').decode(bytes); }
+}
+
+// ---------- Delimited text ----------
+export function parseDelimited(text) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim() !== '');
+  if (!lines.length) return [];
+  const sample = lines.slice(0, 20).join('\n');
+  const count = (ch) => (sample.match(new RegExp(ch === '\t' ? '\t' : `\\${ch}`, 'g')) || []).length;
+  const delim = ['\t', ',', ';', '|'].sort((a, b) => count(b) - count(a))[0];
+  const rows = [];
+  let row = [], cell = '', q = false;
+  const s = text.replace(/\r\n?/g, '\n');
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) {
+      if (ch === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+      else cell += ch;
+    } else if (ch === '"' && cell === '') q = true;
+    else if (ch === delim) { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.map((r) => r.map((c) => c.trim())).filter((r) => r.some((c) => c !== ''));
+}
+
+// ---------- HTML tables (Leumi exports .xls files that are really HTML) ----------
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+function decodeEntities(s) {
+  return s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) => {
+    if (e[0] === '#') return String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
+    return ENT[e.toLowerCase()] ?? m;
+  });
+}
+export function parseHtmlTables(html) {
+  const rows = [];
+  const trs = html.match(/<tr[\s\S]*?<\/tr>/gi) || [];
+  for (const tr of trs) {
+    const cells = (tr.match(/<t[dh][\s\S]*?<\/t[dh]>/gi) || []).map((c) =>
+      decodeEntities(c.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim());
+    if (cells.some((c) => c !== '')) rows.push(cells);
+  }
+  return rows;
+}
+
+// ---------- XLSX (zip + XML), using the browser's DecompressionStream ----------
+async function inflateRaw(data) {
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([data]).stream().pipeThrough(ds);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function unzip(buf) {
+  const u8 = new Uint8Array(buf);
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('קובץ XLSX לא תקין');
+  const n = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const files = {};
+  for (let k = 0; k < n; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const off = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nlen));
+    const lnlen = dv.getUint16(off + 26, true), lxlen = dv.getUint16(off + 28, true);
+    const start = off + 30 + lnlen + lxlen;
+    files[name] = { method, data: u8.subarray(start, start + csize) };
+    p += 46 + nlen + xlen + clen;
+  }
+  return {
+    async text(name) {
+      const f = files[name];
+      if (!f) return null;
+      const raw = f.method === 0 ? f.data : await inflateRaw(f.data);
+      return new TextDecoder().decode(raw);
+    },
+    names: Object.keys(files),
+  };
+}
+function colIndex(ref) {
+  const letters = ref.replace(/\d+/g, '');
+  let n = 0;
+  for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+export async function parseXlsx(buf) {
+  const z = await unzip(buf);
+  const ssXml = (await z.text('xl/sharedStrings.xml')) || '';
+  const shared = (ssXml.match(/<si>[\s\S]*?<\/si>/g) || []).map((si) =>
+    decodeEntities((si.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map((t) => t.replace(/<[^>]+>/g, '')).join('')));
+  const sheetName = z.names.filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort()[0];
+  if (!sheetName) throw new Error('לא נמצא גיליון בקובץ');
+  const xml = await z.text(sheetName);
+  const rows = [];
+  for (const rowXml of xml.match(/<row[\s\S]*?<\/row>/g) || []) {
+    const row = [];
+    for (const c of rowXml.match(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g) || []) {
+      const ref = (c.match(/\br="([A-Z]+\d+)"/) || [])[1];
+      const t = (c.match(/\bt="(\w+)"/) || [])[1];
+      let v = (c.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
+      if (t === 's') v = shared[Number(v)];
+      else if (t === 'inlineStr') v = decodeEntities(((c.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1]) || '');
+      else if (v != null) v = decodeEntities(v);
+      const idx = ref ? colIndex(ref) : row.length;
+      row[idx] = v == null ? '' : String(v).trim();
+    }
+    for (let i = 0; i < row.length; i++) if (row[i] == null) row[i] = '';
+    if (row.some((x) => x !== '')) rows.push(row);
+  }
+  return rows;
+}
+
+export async function fileToRows(file) {
+  const buf = await file.arrayBuffer();
+  const u8 = new Uint8Array(buf);
+  if (u8[0] === 0x50 && u8[1] === 0x4b) return { rows: await parseXlsx(buf), format: 'xlsx' };
+  if (u8[0] === 0xd0 && u8[1] === 0xcf) throw new Error('זהו קובץ Excel ישן (XLS בינארי). פתח אותו ושמור מחדש כ-XLSX או CSV, ואז נסה שוב.');
+  const text = decodeBytes(u8);
+  if (/<table|<tr/i.test(text.slice(0, 20000))) return { rows: parseHtmlTables(text), format: 'html' };
+  return { rows: parseDelimited(text), format: 'csv' };
+}
+
+// ---------- Values ----------
+export function parseAmount(raw) {
+  if (raw == null) return null;
+  let s = String(raw).trim();
+  if (!s) return null;
+  let neg = false;
+  if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
+  if (/-\s*$/.test(s)) { neg = true; s = s.replace(/-\s*$/, ''); }
+  s = s.replace(/[₪$€\s‎‏]|ש"ח|ש״ח|ILS|NIS/gi, '');
+  if (s.startsWith('-') || s.startsWith('−')) { neg = !neg; s = s.slice(1); }
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+  else s = s.replace(/,/g, '');
+  if (!/^\d*\.?\d+$/.test(s)) return null;
+  const v = parseFloat(s);
+  return neg ? -v : v;
+}
+
+export function parseDate(raw) {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  let m;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return iso(+m[1], +m[2], +m[3]);
+  if ((m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/))) {
+    let y = +m[3]; if (y < 100) y += 2000;
+    return iso(y, +m[2], +m[1]);
+  }
+  if (/^\d{5}(\.\d+)?$/.test(s)) { // Excel serial date
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 86400000);
+    return d.toISOString().slice(0, 10);
+  }
+  return null;
+}
+function iso(y, m, d) {
+  const r = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  return isValidISO(r) ? r : null;
+}
+
+// ---------- Column detection ----------
+const COLS = {
+  date: ['תאריך עסקה', 'תאריך רכישה', 'תאריך', 'date'],
+  postDate: ['תאריך ערך', 'תאריך רישום'],
+  chargeDate: ['תאריך חיוב', 'מועד חיוב'],
+  merchant: ['שם בית העסק', 'בית עסק', 'בית העסק', 'תיאור', 'פירוט', 'תאור', 'description', 'merchant'],
+  amount: ['סכום חיוב', 'סכום החיוב', 'סכום', 'amount'],
+  originalAmount: ['סכום עסקה מקורי', 'סכום העסקה', 'סכום מקורי'],
+  debit: ['בחובה', 'חובה', 'חיוב'],
+  credit: ['בזכות', 'זכות', 'זיכוי'],
+  balance: ['היתרה', 'יתרה'],
+  type: ['סוג עסקה', 'סוג'],
+  notes: ['הערות', 'פרטים נוספים'],
+  reference: ['אסמכתא', 'אסמכתה'],
+  category: ['קטגוריה'],
+};
+
+function cellMatches(cell, keys) {
+  const c = String(cell || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return keys.some((k) => c === k.toLowerCase() || c.startsWith(k.toLowerCase()));
+}
+
+export function detectHeader(rows) {
+  let best = { index: -1, score: 0, map: {} };
+  for (let i = 0; i < Math.min(rows.length, 40); i++) {
+    const map = {};
+    let score = 0;
+    rows[i].forEach((cell, j) => {
+      for (const [field, keys] of Object.entries(COLS)) {
+        if (map[field] != null) continue;
+        // prefer exact longer keys first
+        if (cellMatches(cell, keys)) {
+          if (field === 'amount' && cellMatches(cell, COLS.originalAmount)) continue;
+          if (field === 'date' && (cellMatches(cell, COLS.chargeDate) || cellMatches(cell, COLS.postDate))) continue;
+          if (field === 'debit' && cellMatches(cell, COLS.chargeDate.concat(COLS.amount))) continue;
+          map[field] = j; score++; break;
+        }
+      }
+    });
+    if (map.date != null && (map.amount != null || map.debit != null || map.credit != null) && score > best.score) best = { index: i, score, map };
+  }
+  return best.index < 0 ? null : best;
+}
+
+export function detectSource(map) {
+  if (map.debit != null || map.credit != null || map.balance != null) return 'bank';
+  if (map.chargeDate != null || map.originalAmount != null) return 'credit';
+  return 'other';
+}
+
+const BANK_PATTERNS = [
+  { re: /משכורת|שכר עבודה|salary/i, kind: 'income', review: false },
+  { re: /מקס איט|max it|^max\b|\bmax\b|לאומי קארד|ישראכרט|(?:^|\s)כאל(?:\s|$)|כרטיסי אשראי|ויזה|דיינרס|אמריקן אקספרס/i, kind: 'card_bill', review: false },
+  { re: /משיכת מזומן|כספומט|משיכה מכספומט/i, kind: 'cash_withdrawal', review: false },
+  { re: /פקדון|פיקדון|חיסכון|חסכון|קופת גמל להשקעה/i, kind: null, review: true, savings: true },
+  { re: /העברה|bit|ביט|פייבוקס|paybox/i, kind: null, review: true, transfer: true },
+];
+
+// Turn raw rows into candidate transactions. No storage side effects.
+export function buildCandidates(rows, { header, source, methodId, rules, existing, anchorDate }) {
+  const map = header.map;
+  const out = [];
+  const errors = [];
+  const existingFp = new Map();
+  for (const t of existing || []) existingFp.set(t.fingerprint || fingerprint(t), t);
+  const seenInFile = {};
+  for (let i = header.index + 1; i < rows.length; i++) {
+    const r = rows[i];
+    const get = (f) => (map[f] != null ? r[map[f]] : undefined);
+    const date = parseDate(get('date'));
+    const merchant = (get('merchant') || '').trim();
+    let amount = null, direction = -1; // -1 money out
+    if (map.debit != null || map.credit != null) {
+      const d = parseAmount(get('debit')), c = parseAmount(get('credit'));
+      if (d) { amount = Math.abs(d); direction = -1; }
+      else if (c) { amount = Math.abs(c); direction = 1; }
+    } else {
+      const a = parseAmount(get('amount'));
+      if (a != null) {
+        amount = Math.abs(a);
+        direction = source === 'credit' ? (a < 0 ? 1 : -1) : (a < 0 ? -1 : 1);
+      }
+    }
+    if (!date && !merchant && amount == null) continue;
+    if (!date || amount == null || amount === 0) {
+      // Summary lines ("סה"כ") are skipped silently; real problems are reported.
+      const joined = r.join(' ');
+      if (!/סה"כ|סה״כ|סך הכל|total/i.test(joined) && (date || amount)) errors.push({ row: i + 1, text: joined.slice(0, 80), reason: !date ? 'תאריך לא מזוהה' : 'סכום לא מזוהה' });
+      continue;
+    }
+    const typeText = `${get('type') || ''} ${get('notes') || ''}`;
+    const inst = typeText.match(/תשלום\s*(\d+)\s*(?:מתוך|מ-|\/)\s*(\d+)/);
+    const tx = {
+      date, merchant, amount, methodId, source: 'import',
+      postDate: parseDate(get('postDate')) || null,
+      chargeDate: parseDate(get('chargeDate')) || null,
+      note: (get('notes') || '').trim(),
+      installments: inst ? +inst[2] : 1,
+      installmentNo: inst ? +inst[1] : null,
+      kind: 'expense', categoryId: null, needsReview: false,
+    };
+    if (source === 'bank') {
+      if (direction === 1) { tx.kind = 'transfer_in'; tx.needsReview = true; }
+      for (const p of BANK_PATTERNS) {
+        if (!p.re.test(merchant)) continue;
+        if (p.kind) tx.kind = p.kind;
+        if (p.savings) tx.kind = direction === 1 ? 'savings_withdrawal' : 'savings_deposit';
+        if (p.transfer) tx.kind = direction === 1 ? 'transfer_in' : 'transfer_out';
+        if (p.kind === 'income' && direction !== 1) tx.kind = 'expense';
+        tx.needsReview = p.review;
+        break;
+      }
+      if (tx.kind === 'income' && direction !== 1) tx.kind = 'expense';
+      // Movements up to the balance date are already inside the typed balance.
+      if (anchorDate && (tx.postDate || tx.date) <= anchorDate) tx.bankIncluded = true;
+    } else if (direction === 1) {
+      tx.kind = 'refund';
+    }
+    if (tx.kind === 'expense' || tx.kind === 'refund') {
+      const c = classify(merchant, amount, rules);
+      if (c) {
+        tx.categoryId = c.categoryId; if (c.kind) tx.kind = c.kind; tx.needsReview = tx.needsReview || c.needsReview; tx.ruleId = c.ruleId;
+      } else tx.needsReview = true;
+    }
+    let fp = fingerprint(tx);
+    seenInFile[fp] = (seenInFile[fp] || 0) + 1;
+    fp = `${fp}#${seenInFile[fp]}`;
+    tx.fingerprint = fp;
+    const dup = existingFp.get(fp) || null;
+    out.push({ tx, duplicateOf: dup ? dup.id : null, include: !dup, row: i + 1 });
+  }
+  const dates = out.map((c) => c.tx.date).sort();
+  return {
+    candidates: out, errors,
+    stats: {
+      found: out.length,
+      fresh: out.filter((c) => !c.duplicateOf).length,
+      duplicates: out.filter((c) => c.duplicateOf).length,
+      review: out.filter((c) => c.tx.needsReview).length,
+      totalOut: Math.round(out.filter((c) => !c.duplicateOf && ['expense', 'card_bill', 'transfer_out', 'cash_withdrawal', 'savings_deposit'].includes(c.tx.kind)).reduce((a, c) => a + c.tx.amount, 0) * 100) / 100,
+      totalIn: Math.round(out.filter((c) => !c.duplicateOf && ['income', 'refund', 'transfer_in', 'savings_withdrawal', 'gift', 'reimbursement'].includes(c.tx.kind)).reduce((a, c) => a + c.tx.amount, 0) * 100) / 100,
+      from: dates[0] || null, to: dates[dates.length - 1] || null,
+    },
+  };
+}
+
+export { normMerchant };

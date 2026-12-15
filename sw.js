@@ -1,0 +1,44 @@
+// PROJECT 30 service worker — generated. Caches the app shell only; never caches API calls or data.
+const VERSION = 'p30-c9f2392e6a';
+const SHELL = [
+  "./",
+  "./config.js",
+  "./css/app.css",
+  "./icons/apple-touch-icon.png",
+  "./icons/icon-192.png",
+  "./icons/icon-512.png",
+  "./icons/icon-maskable-512.png",
+  "./index.html",
+  "./js/app.js",
+  "./js/core/dates.js",
+  "./js/core/finance.js",
+  "./js/core/importer.js",
+  "./js/core/model.js",
+  "./js/data/backup.js",
+  "./js/data/crypto.js",
+  "./js/data/db.js",
+  "./js/data/store.js",
+  "./js/data/sync.js",
+  "./js/screens/common.js",
+  "./js/screens/finance.js",
+  "./js/screens/goals.js",
+  "./js/screens/home.js",
+  "./js/screens/import.js",
+  "./js/screens/index.js",
+  "./js/screens/more.js",
+  "./js/screens/quickadd.js",
+  "./js/ui.js",
+  "./manifest.webmanifest"
+];
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('message', (e) => { if (e.data === 'skipWaiting') self.skipWaiting(); });
+self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== self.location.origin) return; // Supabase & everything external: network only
+  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request).catch(() => caches.match('./index.html'))));
+});

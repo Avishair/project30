@@ -1,0 +1,34 @@
+import { renderHome } from './home.js';
+import { renderFinOverview, renderBudget, renderTx, renderFlow, renderCommit, renderAfford } from './finance.js';
+import { renderImport } from './import.js';
+import { renderGoals } from './goals.js';
+import * as M from './more.js';
+
+const r = (render) => ({ render });
+export const routes = {
+  '/home': r(renderHome),
+  '/fin': r(renderFinOverview),
+  '/fin/budget': r(renderBudget),
+  '/fin/tx': r(renderTx),
+  '/fin/flow': r(renderFlow),
+  '/fin/commit': r(renderCommit),
+  '/fin/afford': r(renderAfford),
+  '/fin/import': r(renderImport),
+  '/goals': r(renderGoals),
+  '/more': r(M.renderMore),
+  '/settings': r(M.renderSettings),
+  '/settings/general': r(M.renderGeneral),
+  '/settings/priorities': r(M.renderPriorities),
+  '/settings/home': r(M.renderHomeSettings),
+  '/settings/methods': r(M.renderMethods),
+  '/settings/rules': r(M.renderRules),
+  '/settings/alerts': r(M.renderAlerts),
+  '/settings/data': r(M.renderData),
+  '/settings/sync': r(M.renderSyncSettings),
+  '/settings/security': r(M.renderSecurity),
+  '/backup': r(M.renderBackup),
+  '/trash': r(M.renderTrash),
+  '/conflicts': r(M.renderConflicts),
+  '/log': r(M.renderLog),
+  '/feedback': r(M.renderFeedback),
+};
