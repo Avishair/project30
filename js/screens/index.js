@@ -14,7 +14,7 @@ export const routes = {
   '/fin/flow': r(renderFlow),
   '/fin/commit': r(renderCommit),
   '/fin/afford': r(renderAfford),
-  '/fin/import': r(renderImport),
+  '/fin/import': { render: renderImport, sticky: true },
   '/goals': r(renderGoals),
   '/goals/doc': r(renderGoalDoc),
   '/goals/doc/edit': { render: renderDocEditor, sticky: true },

@@ -3,8 +3,9 @@ import * as store from '../data/store.js';
 import { KINDS, normMerchant, classify, methodType, occurrences, occurrenceKey, recurringTouchesBank } from '../core/finance.js';
 import { addDays } from '../core/dates.js';
 import { h, openSheet, field, input, amountInput, select, seg, toast, num, fmtMoney, fmtDate, confirmDialog } from '../ui.js';
-import { S, today, catOptions } from './common.js';
+import { S, today, catOptions, withNewCategory } from './common.js';
 import { uid } from '../core/model.js';
+import { learn } from './smart.js';
 
 function merchantHistory(state) {
   const m = new Map();
@@ -43,7 +44,7 @@ export function quickAdd(existing = null, preset = {}) {
     const merchant = input({ placeholder: 'בית עסק או תיאור', value: tx.merchant || '', list: 'merchants-dl', autocomplete: 'off' });
     const dl = h('datalist', { id: 'merchants-dl' }, [...hist.values()].slice(-80).map((x) => h('option', { value: x.name })));
     const chipsBox = h('div', { class: 'chips' });
-    const catSel = select(catOptions(state), tx.categoryId, { 'aria-label': 'קטגוריה' });
+    const catSel = withNewCategory(select(catOptions(state), tx.categoryId, { 'aria-label': 'קטגוריה' }), (cat) => { state.categories.push(cat); renderChips(); });
     const hint = h('div', { class: 'tiny muted', style: { margin: '6px 4px 0' } });
     const renderChips = () => {
       chipsBox.replaceChildren(...topCategories(state).map((c) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(catSel.value === c.id), onclick: () => { catSel.value = c.id; renderChips(); } }, c.name)));
@@ -90,7 +91,7 @@ export function quickAdd(existing = null, preset = {}) {
         chargeDate: chargeDate.value || null, personalShare: sh,
       };
       if (methodType(state, methodId) !== 'credit') { out.installments = 1; out.chargeDate = null; }
-      if (out.categoryId && out.needsReview) out.needsReview = false;
+      out.needsReview = false; // a manual save means the user checked it
       const saved = await store.put('transactions', out, { logText: existing ? `עסקה עודכנה: ${out.merchant || fmtMoney(a)}` : null });
       if (recurring.checked && !existing) {
         await store.put('recurring', { id: uid('r'), name: out.merchant || 'הוצאה חוזרת', kind: 'expense', amount: a, day: +out.date.slice(8, 10), everyMonths: 1, startDate: addDays(out.date, 1), methodId, categoryId: out.categoryId, active: true }, { logText: 'נוספה הוצאה חוזרת' });
@@ -122,7 +123,13 @@ export function quickAdd(existing = null, preset = {}) {
 }
 
 async function afterSave(saved, existing, suggestedCat, state) {
-  if (existing) { toast('העסקה עודכנה'); return; }
+  if (existing) {
+    if (saved.categoryId && saved.categoryId !== existing.categoryId) {
+      const res = await learn([saved]);
+      toast(`העסקה עודכנה${res.autoClassified ? ` · ועוד ${res.autoClassified} מאותו בית עסק` : ''}${res.rulesAdded ? ' · נשמר כלל לעתיד' : ''}`, { action: res.autoClassified || res.rulesAdded ? 'ביטול' : null, ms: 7000, onAction: () => res.undo() });
+    } else toast('העסקה עודכנה');
+    return;
+  }
   // Offer to link to an open commitment / scheduled payment with the same amount.
   const bank = ['bank', 'debit'].includes(methodType(state, saved.methodId));
   if (bank && saved.kind === 'expense') {
@@ -144,10 +151,10 @@ async function afterSave(saved, existing, suggestedCat, state) {
       return;
     }
   }
-  // Offer a classification rule when the user picked a category for a new merchant.
-  if (saved.merchant && saved.categoryId && saved.categoryId !== suggestedCat && !state.rules.some((r) => normMerchant(r.match) && normMerchant(saved.merchant).includes(normMerchant(r.match)))) {
-    toast('נשמר. לסווג כך גם עסקאות עתידיות מבית העסק הזה?', { action: 'כן', ms: 7000, onAction: () => store.put('rules', { id: uid('rule'), match: saved.merchant, categoryId: saved.categoryId }, { logText: `נוסף כלל סיווג: ${saved.merchant}` }) });
-    return;
+  // Learn the merchant -> category choice silently (undo available).
+  if (saved.merchant && saved.categoryId && saved.categoryId !== suggestedCat) {
+    const res = await learn([saved]);
+    if (res.rulesAdded || res.autoClassified) { toast(`ההוצאה נשמרה · ${res.rulesAdded ? 'בפעם הבאה תסווג אוטומטית' : ''}${res.autoClassified ? ` · סווגו עוד ${res.autoClassified}` : ''}`, { action: 'ביטול הכלל', ms: 6000, onAction: () => res.undo() }); return; }
   }
   toast('ההוצאה נשמרה', { action: 'ביטול', onAction: () => store.purge('transactions', [saved.id]) });
 }

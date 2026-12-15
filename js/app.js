@@ -7,7 +7,7 @@ import { h, icon, toast, openSheet, closeAllSheets, field, input, relTime } from
 import { quickAdd } from './screens/quickadd.js';
 import { routes } from './screens/index.js';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 const root = document.getElementById('app');
 
 // ---------- Boot ----------

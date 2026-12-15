@@ -109,6 +109,7 @@ export async function saveVault(vault) {
 // ---------- Sync loop ----------
 let running = null;
 let again = false;
+let changed = false;
 let timer = null;
 
 export function requestSync(delay = 1500) {
@@ -120,6 +121,7 @@ export async function syncNow() {
   if (!isConfigured() || !isSignedIn() || !store.hasKey()) { setStatus({ state: isConfigured() ? 'signedout' : 'local' }); return; }
   if (running) { again = true; return running; }
   running = (async () => {
+    changed = false;
     setStatus({ state: 'syncing', error: null });
     try {
       do {
@@ -134,7 +136,7 @@ export async function syncNow() {
       setStatus({ state: e.status === 0 ? 'offline' : e.status === 401 ? 'signedout' : 'error', error: e.message });
     } finally {
       running = null;
-      store.emit();
+      if (changed) store.emit(); // re-render screens only when data from another device arrived
     }
   })();
   return running;
@@ -150,7 +152,7 @@ async function push() {
       const sent = batch.find((r) => r.key === out.id);
       if (!sent) continue;
       if (out.status === 'ok') await store.markPushed(out.id, out.rev, sent.updatedAt);
-      else if (out.status === 'conflict') await store.registerConflict(out);
+      else if (out.status === 'conflict') { await store.registerConflict(out); changed = true; }
       else if (out.status === 'missing') { await store.resetBase(out.id); again = true; }
     }
   }
@@ -161,7 +163,7 @@ async function pull() {
   for (let guard = 0; guard < 200; guard++) {
     const rows = await raw(`/rest/v1/records?select=id,collection,iv,ct,rev,deleted,seq&seq=gt.${cursor}&order=seq.asc&limit=500`);
     if (!rows || !rows.length) break;
-    for (const row of rows) await store.applyRemote(row);
+    for (const row of rows) { const r = await store.applyRemote(row); if (r === 'applied' || r === 'conflict') changed = true; }
     cursor = rows[rows.length - 1].seq;
     await db.metaSet('cursor', cursor);
     if (rows.length < 500) break;

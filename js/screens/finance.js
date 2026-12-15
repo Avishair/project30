@@ -2,8 +2,9 @@ import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
 import { addDays, addMonths, isoOfInstant, diffDays } from '../core/dates.js';
 import { h, append, money, progress, fmtMoney, fmtDate, fmtInstant, topbar, field, input, amountInput, select, seg, checkbox, openSheet, toast, num, empty, balanceChart, icon, confirmDialog } from '../ui.js';
-import { S, today, catName, methodName, catOptions, methodOptions, navList } from './common.js';
+import { S, today, catName, methodName, catOptions, methodOptions, navList, withNewCategory } from './common.js';
 import { quickAdd } from './quickadd.js';
+import { learn, suggestFor, meaningful } from './smart.js';
 import { uid } from '../core/model.js';
 
 // ---------- Overview ----------
@@ -175,34 +176,101 @@ export function budgetEditor(cycleKey) {
 }
 
 // ---------- Transactions ----------
+// Filters survive re-renders (saving a transaction must not throw you back to "all").
+const txPrefs = { q: '', cat: '', method: '', period: 'cycle', view: 'all', grouped: true };
+let txSelected = new Set();
 export function renderTx(params) {
   const state = S();
+  if (params.filter === 'review') { txPrefs.view = 'review'; txPrefs.period = 'all'; history.replaceState(null, '', '#/fin/tx'); }
+  if (params.filter === 'uncat') { txPrefs.view = 'uncat'; txPrefs.period = 'all'; history.replaceState(null, '', '#/fin/tx'); }
+  const P = txPrefs;
   const wrap = h('div');
-  let q = params.q || '', cat = params.cat || '', method = '', period = params.filter === 'uncat' ? 'all' : 'cycle', onlyReview = params.filter === 'review', onlyUncat = params.filter === 'uncat';
-  const selected = new Set();
+  const selected = txSelected;
   const listBox = h('div');
-  const search = input({ type: 'search', placeholder: 'חיפוש לפי בית עסק, הערה או סכום', value: q, 'aria-label': 'חיפוש' });
-  search.addEventListener('input', () => { q = search.value; draw(); });
-  const catSel = select([['', 'כל הקטגוריות'], ...catOptions(state, { includeNone: false, all: true })], cat); catSel.addEventListener('change', () => { cat = catSel.value; draw(); });
-  const methodSel = select([['', 'כל אמצעי התשלום'], ...methodOptions(state)], method); methodSel.addEventListener('change', () => { method = methodSel.value; draw(); });
-  const periodSel = select([['cycle', 'המחזור הנוכחי'], ['prev', 'המחזור הקודם'], ['90', '90 ימים'], ['all', 'הכול']], period); periodSel.addEventListener('change', () => { period = periodSel.value; draw(); });
+  const search = input({ type: 'search', placeholder: 'חיפוש לפי בית עסק, הערה או סכום', value: P.q, 'aria-label': 'חיפוש' });
+  search.addEventListener('input', () => { P.q = search.value; draw(); });
+  const catSel = select([['', 'כל הקטגוריות'], ...catOptions(state, { includeNone: false, all: true })], P.cat); catSel.addEventListener('change', () => { P.cat = catSel.value; draw(); });
+  const methodSel = select([['', 'כל אמצעי התשלום'], ...methodOptions(state)], P.method); methodSel.addEventListener('change', () => { P.method = methodSel.value; draw(); });
+  const periodSel = select([['cycle', 'המחזור הנוכחי'], ['prev', 'המחזור הקודם'], ['90', '90 ימים'], ['all', 'הכול']], P.period); periodSel.addEventListener('change', () => { P.period = periodSel.value; draw(); });
   const bulkBar = h('div', { class: 'card glass', hidden: true, style: { position: 'sticky', top: '8px', zIndex: 5 } });
 
   function filtered() {
     const t = today();
     const sd = state.settings.cycleStartDay;
     let from = null, to = null;
-    if (period === 'cycle') { const c = F.cycleOf(t, sd); from = c.start; to = c.end; }
-    if (period === 'prev') { const c = F.cycleByKey(F.shiftCycleKey(F.cycleOf(t, sd).key, -1), sd); from = c.start; to = c.end; }
-    if (period === '90') from = addDays(t, -90);
-    const ql = q.trim().toLowerCase();
-    return state.transactions.filter((x) => (!from || x.date >= from) && (!to || x.date <= to) && (!cat || x.categoryId === cat) && (!method || x.methodId === method)
-      && (!onlyReview || x.needsReview) && (!onlyUncat || (!x.categoryId && F.KINDS[x.kind]?.budget === 1))
+    if (P.period === 'cycle') { const c = F.cycleOf(t, sd); from = c.start; to = c.end; }
+    if (P.period === 'prev') { const c = F.cycleByKey(F.shiftCycleKey(F.cycleOf(t, sd).key, -1), sd); from = c.start; to = c.end; }
+    if (P.period === '90') from = addDays(t, -90);
+    const ql = P.q.trim().toLowerCase();
+    return state.transactions.filter((x) => (!from || x.date >= from) && (!to || x.date <= to) && (!P.cat || x.categoryId === P.cat) && (!P.method || x.methodId === P.method)
+      && (P.view !== 'review' || x.needsReview) && (P.view !== 'uncat' || (!x.categoryId && F.KINDS[x.kind]?.budget === 1))
       && (!ql || `${x.merchant} ${x.note || ''} ${x.amount}`.toLowerCase().includes(ql)))
       .sort((a, b) => (a.date === b.date ? (b.createdAt || 0) - (a.createdAt || 0) : a.date < b.date ? 1 : -1));
   }
+
+  async function classifyItems(items, categoryId, { kind } = {}) {
+    const out = items.map((t) => ({ ...t, ...(categoryId !== undefined ? { categoryId: categoryId || null } : {}), ...(kind ? { kind } : {}), needsReview: false }));
+    await store.putMany('transactions', out, { logText: `סווגו ${out.length} עסקאות` });
+    const res = categoryId ? await learn(out) : { autoClassified: 0, rulesAdded: 0, undo: null };
+    const extra = res.autoClassified ? ` ועוד ${res.autoClassified} אוטומטית` : '';
+    toast(`סווגו ${out.length}${extra}${res.rulesAdded ? ' · נשמר כלל לעתיד' : ''}`, { action: 'ביטול', ms: 7000, onAction: async () => { if (res.undo) await res.undo(); await store.putMany('transactions', items); } });
+  }
+
+  // Review grouped by merchant: one decision per merchant.
+  function drawGroups(list) {
+    const groups = new Map();
+    for (const x of list) {
+      const key = meaningful(x.merchant) ? F.normMerchant(String(x.merchant).replace(/\d+/g, '')) : `__${x.id}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(x);
+    }
+    const arr = [...groups.values()].sort((a, b) => b.length - a.length || b.reduce((s, t) => s + t.amount, 0) - a.reduce((s, t) => s + t.amount, 0));
+    const withSuggestion = arr.map((g) => ({ g, sug: F.KINDS[g[0].kind]?.budget ? suggestFor(g, state) : null }));
+    const acceptable = withSuggestion.filter((x) => x.sug);
+    const out = [
+      h('div', { class: 'card glass' },
+        h('div', { class: 'between wrap' }, h('div', null, h('div', { class: 'title' }, `${list.length} עסקאות ב־${arr.length} קבוצות`), h('div', { class: 'tiny muted' }, 'החלטה אחת לכל בית עסק. המערכת לומדת ומסווגת לבד בפעם הבאה.')),
+          acceptable.length ? h('button', { class: 'btn small', onclick: async () => {
+            const n = acceptable.reduce((a, x) => a + x.g.length, 0);
+            if (!(await confirmDialog({ title: 'אישור כל ההצעות', text: `${acceptable.length} קבוצות (${n} עסקאות) יסווגו לפי ההצעה שמופיעה ליד כל אחת, וייווצרו כללים לעתיד. אפשר לבטל.`, confirm: 'אישור הכול' }))) return;
+            const all = []; for (const { g, sug } of acceptable) for (const t of g) all.push({ ...t, categoryId: sug.categoryId, needsReview: false });
+            const before = acceptable.flatMap((x) => x.g);
+            await store.putMany('transactions', all, { logText: `אושרו ${all.length} הצעות סיווג` });
+            const res = await learn(all);
+            toast(`סווגו ${all.length}${res.autoClassified ? ` ועוד ${res.autoClassified}` : ''}`, { action: 'ביטול', ms: 8000, onAction: async () => { await res.undo(); await store.putMany('transactions', before); } });
+          } }, `אישור כל ההצעות (${acceptable.length})`) : null)),
+    ];
+    for (const { g, sug } of withSuggestion) {
+      const x = g[0];
+      const k = F.KINDS[x.kind] || F.KINDS.expense;
+      const total = g.reduce((a, t) => a + t.amount, 0);
+      const budgetable = !!k.budget;
+      const cs = withNewCategory(select(catOptions(state), sug?.categoryId || x.categoryId || '', { style: { minHeight: '40px', padding: '6px 10px' }, 'aria-label': 'קטגוריה' }));
+      const ks = select(Object.entries(F.KINDS).map(([kk, v]) => [kk, v.label]), x.kind, { style: { minHeight: '40px', padding: '6px 10px' }, 'aria-label': 'סוג' });
+      out.push(h('div', { class: 'card glass', style: { padding: '14px 16px' } },
+        h('div', { class: 'between' },
+          h('button', { style: { background: 'none', border: 0, padding: 0, textAlign: 'right', cursor: 'pointer', minWidth: 0 }, onclick: () => (g.length === 1 ? quickAdd(store.get('transactions', x.id)) : groupSheet(g)) },
+            h('div', { class: 'title ellipsis' }, x.merchant || k.label),
+            h('div', { class: 'meta' }, `${g.length > 1 ? g.length + ' עסקאות · ' : fmtDate(x.date, { year: true }) + ' · '}${k.label}${x.issuerCategory ? ' · ' + x.issuerCategory : ''}`)),
+          h('span', { class: 'money small' }, fmtMoney(total, { decimals: true }))),
+        h('div', { class: 'grid2', style: { gap: '8px', marginTop: '10px' } }, budgetable ? cs : ks,
+          h('div', { class: 'flex', style: { gap: '6px' } },
+            h('button', { class: 'btn small', style: { flex: 1 }, onclick: () => budgetable ? classifyItems(g, cs.value || null) : classifyItems(g, undefined, { kind: ks.value }) }, 'אישור'),
+            h('button', { class: 'btn small secondary', onclick: () => (g.length === 1 ? quickAdd(store.get('transactions', x.id)) : groupSheet(g)) }, 'פירוט'))),
+        sug ? h('div', { class: 'tiny muted', style: { marginTop: '6px' } }, `הצעה: ${catName(state, sug.categoryId)} · ${sug.why}`) : null));
+    }
+    if (!arr.length) out.push(empty('אין עסקאות לבדיקה. הכול מסווג.'));
+    return out;
+  }
+  function groupSheet(g) {
+    openSheet(g[0].merchant || 'עסקאות', () => h('div', { class: 'card glass list', style: { padding: 0 } }, g.map((x) => h('button', { class: 'row', onclick: () => quickAdd(store.get('transactions', x.id)) },
+      h('div', { class: 'grow' }, h('div', { class: 'title small' }, fmtDate(x.date, { year: true })), h('div', { class: 'meta' }, x.categoryId ? catName(state, x.categoryId) : 'ללא קטגוריה')),
+      h('span', { class: 'money' }, fmtMoney(x.amount, { decimals: true }))))));
+  }
+
   function draw() {
     const list = filtered();
+    if (P.view === 'review' && P.grouped) { listBox.replaceChildren(...drawGroups(list)); return; }
     const total = list.reduce((a, x) => a + (F.KINDS[x.kind]?.budget || 0) * F.personalAmount(x), 0);
     const out = [h('div', { class: 'between small muted', style: { margin: '6px 6px' } }, h('span', null, `${list.length} עסקאות`), h('span', null, 'סה״כ הוצאה תקציבית: ', money(total)))];
     if (!list.length) out.push(empty('אין עסקאות שתואמות לסינון.', state.transactions.length ? null : h('button', { class: 'btn', onclick: () => quickAdd() }, 'הוספת הוצאה')));
@@ -222,19 +290,14 @@ export function renderTx(params) {
     listBox.replaceChildren(...out);
   }
   function drawBulk() {
+    for (const id of [...selected]) if (!store.get('transactions', id)) selected.delete(id);
     bulkBar.hidden = !selected.size;
     if (!selected.size) return;
-    const cs = select(catOptions(state), '');
+    const cs = withNewCategory(select(catOptions(state), ''));
     bulkBar.replaceChildren(h('div', { class: 'between wrap' }, h('strong', null, `${selected.size} נבחרו`),
       h('div', { class: 'flex wrap' }, cs,
-        h('button', { class: 'btn small', onclick: async () => {
-          const items = [...selected].map((id) => ({ ...store.get('transactions', id), categoryId: cs.value || null, needsReview: false }));
-          await store.putMany('transactions', items, { logText: `סווגו ${items.length} עסקאות` });
-          const m = items[0]?.merchant;
-          selected.clear();
-          if (m && cs.value && items.every((i) => F.normMerchant(i.merchant) === F.normMerchant(m))) toast('לסווג כך גם עסקאות עתידיות מבית העסק?', { action: 'כן', onAction: () => store.put('rules', { id: uid('rule'), match: m, categoryId: cs.value }) });
-          else toast('הסיווג עודכן');
-        } }, 'סיווג'),
+        h('button', { class: 'btn small', onclick: async () => { const items = [...selected].map((id) => store.get('transactions', id)); selected.clear(); await classifyItems(items, cs.value || null); } }, 'סיווג'),
+        h('button', { class: 'btn small secondary', onclick: async () => { const items = [...selected].map((id) => ({ ...store.get('transactions', id), needsReview: false })); selected.clear(); await store.putMany('transactions', items); toast(`${items.length} סומנו כנבדקו`); } }, 'נבדק, בלי שינוי'),
         h('button', { class: 'btn small secondary', onclick: async () => {
           const ids = [...selected];
           for (const id of ids) await store.trash('transactions', id);
@@ -243,16 +306,22 @@ export function renderTx(params) {
         h('button', { class: 'btn small ghost', onclick: () => { selected.clear(); draw(); drawBulk(); } }, 'ביטול'))));
   }
   const review = state.transactions.filter((x) => x.needsReview).length;
-  append(wrap, 
+  if (P.view === 'review' && !review) P.view = 'all';
+  append(wrap,
     topbar('עסקאות', { back: '#/fin', actions: [h('button', { class: 'btn small', onclick: () => quickAdd() }, 'הוספה')] }),
-    review ? h('div', { class: 'seg mb' },
-      h('button', { 'aria-pressed': String(!onlyReview), onclick: (e) => { onlyReview = false; e.target.parentNode.children[1].setAttribute('aria-pressed', 'false'); e.target.setAttribute('aria-pressed', 'true'); draw(); } }, 'הכול'),
-      h('button', { 'aria-pressed': String(onlyReview), onclick: (e) => { onlyReview = true; e.target.parentNode.children[0].setAttribute('aria-pressed', 'false'); e.target.setAttribute('aria-pressed', 'true'); draw(); } }, `לבדיקה (${review})`)) : null,
-    onlyUncat ? h('div', { class: 'notice amber mb' }, 'מוצגות הוצאות ללא קטגוריה. ', h('a', { href: '#/fin/tx' }, 'הצג הכול')) : null,
+    review ? h('div', { class: 'mb' }, seg([['all', 'הכול'], ['review', `לבדיקה (${review})`]], P.view === 'review' ? 'review' : 'all', (v) => { P.view = v; if (v === 'review') P.period = 'all'; periodSel.value = P.period; refreshTop(); draw(); })) : null,
+    P.view === 'uncat' ? h('div', { class: 'notice amber mb' }, 'מוצגות הוצאות ללא קטגוריה. ', h('a', { href: '#/fin/tx', onclick: () => { P.view = 'all'; } }, 'הצג הכול')) : null,
+    h('div', { 'data-review-opts': '' }),
     h('div', { class: 'field' }, search),
     h('div', { class: 'grid2 mb' }, catSel, periodSel), h('div', { class: 'mb' }, methodSel),
     bulkBar, listBox);
+  function refreshTop() {
+    const box = wrap.querySelector('[data-review-opts]');
+    box.replaceChildren(P.view === 'review' ? h('div', { class: 'mb' }, seg([['groups', 'לפי בית עסק'], ['list', 'רשימה']], P.grouped ? 'groups' : 'list', (v) => { P.grouped = v === 'groups'; draw(); })) : null);
+  }
+  refreshTop();
   draw();
+  drawBulk();
   return wrap;
 }
 

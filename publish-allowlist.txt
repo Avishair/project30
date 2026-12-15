@@ -26,5 +26,6 @@ js/screens/import.js
 js/screens/index.js
 js/screens/more.js
 js/screens/quickadd.js
+js/screens/smart.js
 js/ui.js
 manifest.webmanifest

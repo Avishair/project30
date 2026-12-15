@@ -1,6 +1,7 @@
 import * as store from '../data/store.js';
 import { todayISO } from '../core/dates.js';
-import { h } from '../ui.js';
+import { h, openSheet, field, input, amountInput, seg, toast, num } from '../ui.js';
+import { uid } from '../core/model.js';
 
 export function S() { return store.snapshot(); }
 export function today() { return todayISO(store.settings().timezone); }
@@ -15,4 +16,38 @@ export function methodOptions(state) { return state.methods.map((m) => [m.id, m.
 export function navList(items) {
   return h('div', { class: 'card glass list', style: { padding: 0 } }, items.filter(Boolean).map(([href, title, meta, end]) =>
     h('a', { class: 'row', href }, h('div', { class: 'grow' }, h('div', { class: 'title' }, title), meta ? h('div', { class: 'meta' }, meta) : null), end || null, h('span', { class: 'chev' }, '‹'))));
+}
+
+// A category <select> with a "+ new category" option that creates one on the spot.
+export const NEW_CAT = '__new__';
+export function withNewCategory(sel, onCreated) {
+  sel.append(h('option', { value: NEW_CAT }, '+ קטגוריה חדשה…'));
+  let prev = sel.value;
+  sel.addEventListener('focus', () => { prev = sel.value; });
+  sel.addEventListener('change', () => {
+    if (sel.value !== NEW_CAT) { prev = sel.value; return; }
+    sel.value = prev;
+    newCategorySheet((cat) => {
+      sel.insertBefore(h('option', { value: cat.id }, cat.name), sel.querySelector(`option[value="${NEW_CAT}"]`));
+      sel.value = cat.id; prev = cat.id;
+      sel.dispatchEvent(new Event('change'));
+      onCreated?.(cat);
+    });
+  });
+  return sel;
+}
+export function newCategorySheet(done) {
+  openSheet('קטגוריה חדשה', (api) => {
+    const name = input({ placeholder: 'שם הקטגוריה', autofocus: true });
+    const budget = amountInput({ value: 0 });
+    let group = 'variable';
+    return h('form', { onsubmit: async (e) => {
+      e.preventDefault();
+      const n = name.value.trim(); const b = num(budget.value) || 0;
+      if (!n) return toast('נא לתת שם');
+      const cat = await store.put('categories', { id: uid('c-'), name: n, group, budget: b, essential: false, parentId: null, rollover: false }, { logText: `נוספה קטגוריה: ${n}` });
+      api.close(); toast(b ? `הקטגוריה נוספה עם תקציב ${b} ₪` : 'הקטגוריה נוספה (בלי תקציב — אפשר לקבוע בתקציב)'); done?.(cat);
+    } }, field('שם', name), h('div', { class: 'field' }, h('span', null, 'סוג'), seg([['variable', 'משתנה'], ['fixed', 'קבועה']], group, (v) => { group = v; })),
+      field('תקציב חודשי (0 = בלי תקציב, רק לסיווג)', budget), h('button', { class: 'btn block', type: 'submit' }, 'הוספה'));
+  });
 }
