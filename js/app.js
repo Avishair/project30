@@ -7,7 +7,7 @@ import { h, icon, toast, openSheet, closeAllSheets, field, input, relTime } from
 import { quickAdd } from './screens/quickadd.js';
 import { routes } from './screens/index.js';
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.2.0';
 const root = document.getElementById('app');
 
 // ---------- Boot ----------
@@ -201,12 +201,16 @@ function startShell() {
 }
 
 let currentRoute = null;
+let lastHash = null;
 export function render() {
   if (!store.hasKey()) return;
   const hash = location.hash || '#/home';
   const [path, query] = hash.slice(1).split('?');
   const params = Object.fromEntries(new URLSearchParams(query || ''));
   const route = routes[path] || routes['/home'];
+  // Screens with live text editing are not rebuilt by background updates (keeps focus and keyboard).
+  if (route.sticky && lastHash === location.hash && document.getElementById('main')) { updateSyncBadges(); return; }
+  lastHash = location.hash;
   if (currentRoute && currentRoute !== path) scrollPos[currentRoute] = window.scrollY;
   const changed = currentRoute !== path;
   currentRoute = path;
@@ -227,7 +231,7 @@ export function render() {
   ];
   const tabbar = h('nav', { class: 'tabbar', 'aria-label': 'ניווט ראשי' }, navTabs);
   const side = (href, label, ic, sub) => hidden.has(href) ? null : h('a', { href, class: sub ? 'subnav' : null, 'aria-current': path === href.slice(1) || (!sub && top === href.slice(2) && !SUBS.some(([hh]) => hh.slice(1) === path)) ? 'page' : null }, ic ? icon(ic, 20) : null, label);
-  const SUBS = [['#/fin/budget'], ['#/fin/tx'], ['#/fin/flow'], ['#/fin/commit'], ['#/fin/import'], ['#/fin/afford']];
+  const SUBS = [['#/goals/doc'], ['#/fin/budget'], ['#/fin/tx'], ['#/fin/flow'], ['#/fin/commit'], ['#/fin/import'], ['#/fin/afford']];
   const sidebar = h('nav', { class: 'sidebar glass', 'aria-label': 'ניווט' },
     h('div', { class: 'brand' }, s.appName || 'PROJECT 30'),
     h('button', { class: 'btn', type: 'button', onclick: () => quickAdd() }, icon('plus', 18), 'הוספת הוצאה'),
@@ -236,6 +240,7 @@ export function render() {
     side('#/fin/budget', 'תקציב', null, true), side('#/fin/tx', 'עסקאות', null, true), side('#/fin/flow', 'תזרים', null, true),
     side('#/fin/commit', 'התחייבויות', null, true), side('#/fin/afford', 'בדיקת רכישה', null, true), side('#/fin/import', 'ייבוא', null, true),
     side('#/goals', 'מטרות', 'target'),
+    side('#/goals/doc', 'מסמך המטרות', null, true),
     side('#/more', 'עוד', 'more'),
     h('div', { class: 'spacer' }),
     syncBadge());
@@ -267,6 +272,11 @@ function updateSyncBadges() { document.querySelectorAll('[data-sync-badge]').for
 function registerSW() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
   navigator.serviceWorker.register('./sw.js').then((reg) => {
+    const offer = (w) => toast('גרסה חדשה של האפליקציה מוכנה', { action: 'עדכון', ms: 15000, onAction: () => w.postMessage('skipWaiting') });
+    // A new version may have been downloaded while the app was in the background (common on iPhone).
+    if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+    // Check for updates whenever the app comes back to the foreground.
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
     reg.addEventListener('updatefound', () => {
       const nw = reg.installing;
       nw?.addEventListener('statechange', () => {

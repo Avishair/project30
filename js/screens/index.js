@@ -2,6 +2,7 @@ import { renderHome } from './home.js';
 import { renderFinOverview, renderBudget, renderTx, renderFlow, renderCommit, renderAfford } from './finance.js';
 import { renderImport } from './import.js';
 import { renderGoals } from './goals.js';
+import { renderGoalDoc, renderDocEditor } from './goaldoc.js';
 import * as M from './more.js';
 
 const r = (render) => ({ render });
@@ -15,6 +16,8 @@ export const routes = {
   '/fin/afford': r(renderAfford),
   '/fin/import': r(renderImport),
   '/goals': r(renderGoals),
+  '/goals/doc': r(renderGoalDoc),
+  '/goals/doc/edit': { render: renderDocEditor, sticky: true },
   '/more': r(M.renderMore),
   '/settings': r(M.renderSettings),
   '/settings/general': r(M.renderGeneral),

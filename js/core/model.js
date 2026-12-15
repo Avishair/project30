@@ -5,7 +5,7 @@ import { addDays, todayISO } from './dates.js';
 
 export const SCHEMA_VERSION = 1;
 
-export const COLLECTIONS = ['settings', 'methods', 'categories', 'budgets', 'transactions', 'recurring', 'commitments', 'anchors', 'marks', 'goals', 'rules', 'log'];
+export const COLLECTIONS = ['settings', 'methods', 'categories', 'budgets', 'transactions', 'recurring', 'commitments', 'anchors', 'marks', 'goals', 'rules', 'log', 'docs'];
 
 export const HOME_WIDGETS = {
   attention: 'דורש תשומת לב',

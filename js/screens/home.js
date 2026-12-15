@@ -42,7 +42,7 @@ export function renderHome() {
     const used = eb.balance < 0 ? -eb.balance : 0;
     return h('section', { class: 'card glass' },
       h('div', { class: 'between' }, h('h2', { style: { margin: 0 } }, 'יתרת עו״ש משוערת'), h('button', { class: 'btn small secondary', onclick: () => updateBalance() }, 'עדכון')),
-      h('div', { class: `big mt ${eb.balance < 0 ? 'neg' : ''}` }, money(eb.balance)),
+      h('div', { class: `big mt ${eb.balance < 0 ? 'neg' : ''}` }, money(eb.balance, { decimals: !Number.isInteger(eb.balance) })),
       h('div', { class: 'small muted mt' }, `עודכן מהבנק ${fmtInstant(eb.anchor.at)}`, eb.movementsSince ? ` · כולל ${eb.movementsSince} תנועות שהוזנו מאז` : ''),
       limit ? h('div', { class: 'mt' }, h('div', { class: 'between small' }, h('span', { class: 'muted' }, 'ניצול מסגרת המינוס'), h('span', null, money(used), ' / ', money(limit))), progress(used / limit, used / limit > 0.8 ? 'red' : 'amber')) : null);
   };

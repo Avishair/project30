@@ -32,6 +32,8 @@ export function deviceId() { return state.deviceId; }
 export async function load() {
   state.deviceId = (await db.metaGet('deviceId')) || uid('d');
   await db.metaSet('deviceId', state.deviceId);
+  const known = (await db.metaGet('knownCollections')) || '';
+  if (known !== COLLECTIONS.join(',')) { await db.metaSet('cursor', 0); await db.metaSet('knownCollections', COLLECTIONS.join(',')); }
   for (const c of COLLECTIONS) state.data[c].clear();
   state.revs.clear();
   state.decryptErrors = 0;
@@ -203,8 +205,13 @@ export async function applyRemote(row) {
   if (local && local.dirty && local.rev === row.rev) return 'skip';
   const [collection, ...rest] = key.split(':');
   const id = rest.join(':');
-  if (!state.data[collection]) return 'skip';
   const rec = { key, collection, id, iv: row.iv, ct: row.ct, rev: row.rev, dirty: 0, deleted: !!row.deleted, updatedAt: Date.now() };
+  if (!state.data[collection]) {
+    // A newer app version created this kind of record: keep it encrypted for when this device updates.
+    await db.putRecords([rec]);
+    state.revs.set(key, { rev: row.rev, dirty: 0, deleted: !!row.deleted });
+    return 'kept';
+  }
   if (row.deleted) state.data[collection].delete(id);
   else {
     try { state.data[collection].set(id, await decryptJSON(state.dek, row, key)); }

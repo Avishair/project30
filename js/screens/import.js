@@ -3,11 +3,11 @@ import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
 import { fileToRows, parseDelimited, detectHeader, detectSource, buildCandidates } from '../core/importer.js';
 import { isoOfInstant } from '../core/dates.js';
-import { h, topbar, field, select, seg, toast, fmtMoney, fmtDate, money, confirmDialog } from '../ui.js';
+import { h, append, topbar, field, select, seg, toast, fmtMoney, fmtDate, money, confirmDialog } from '../ui.js';
 import { S, catOptions, methodOptions } from './common.js';
 import { uid } from '../core/model.js';
 
-const FIELD_LABELS = { date: 'תאריך עסקה', postDate: 'תאריך רישום/ערך', chargeDate: 'תאריך חיוב', merchant: 'בית עסק / תיאור', amount: 'סכום', debit: 'חובה (יציאה)', credit: 'זכות (כניסה)', notes: 'הערות', type: 'סוג עסקה' };
+const FIELD_LABELS = { date: 'תאריך עסקה', postDate: 'תאריך רישום/ערך', chargeDate: 'תאריך חיוב', merchant: 'בית עסק / תיאור', amount: 'סכום', debit: 'חובה (יציאה)', credit: 'זכות (כניסה)', notes: 'הערות', type: 'סוג עסקה', info: 'מידע נוסף (פרטי כרטיס/העברה)', category: 'קטגוריה של חברת האשראי' };
 
 export function renderImport() {
   const state = S();
@@ -52,6 +52,7 @@ export function renderImport() {
       h('button', { class: 'btn block mt', onclick: () => {
         const map = {};
         for (const [f, s] of Object.entries(mapSel)) if (s.value !== '') map[f] = +s.value;
+        for (const [f, v] of Object.entries(header.map)) if (!(f in mapSel) && v != null) map[f] = v; // keep auto-detected extras
         if (map.date == null || (map.amount == null && map.debit == null && map.credit == null)) return toast('חובה לבחור עמודת תאריך ועמודת סכום');
         header = { index: header.index, map };
         methodId = mSel.value;
@@ -62,7 +63,8 @@ export function renderImport() {
   function buildPreview() {
     const st = S();
     const anchor = F.currentAnchor(st);
-    preview = buildCandidates(rows, { header, source, methodId, rules: st.rules, existing: st.transactions, anchorDate: anchor && source === 'bank' ? isoOfInstant(anchor.at, st.settings.timezone) : null });
+    const methodsByType = {}; for (const m of st.methods) if (!methodsByType[m.type]) methodsByType[m.type] = m.id;
+    preview = buildCandidates(rows, { header, source, methodId, methodsByType, rules: st.rules, existing: st.transactions, anchorDate: anchor && source === 'bank' ? isoOfInstant(anchor.at, st.settings.timezone) : null });
     drawPreview();
   }
 
@@ -117,7 +119,7 @@ export function renderImport() {
   }
 
   const imports = store.settings().imports || [];
-  wrap.append(
+  append(wrap, 
     topbar('ייבוא נתונים', { back: '#/fin' }),
     h('div', { class: 'notice green small mb' }, 'הקובץ מפוענח כאן במכשיר. שום קובץ לא נשלח לשרת. רק העסקאות עצמן נשמרות, מוצפנות.'),
     h('section', { class: 'card glass' },

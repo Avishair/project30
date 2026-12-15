@@ -98,27 +98,33 @@ function colIndex(ref) {
 }
 export async function parseXlsx(buf) {
   const z = await unzip(buf);
-  const ssXml = (await z.text('xl/sharedStrings.xml')) || '';
+  // Some exporters (e.g. Leumi) write namespaced tags like <x:row>; drop the prefixes.
+  const noNs = (x) => String(x || '').replace(/<(\/?)[A-Za-z][\w.-]*:(?=[A-Za-z])/g, '<$1');
+  const ssXml = noNs(await z.text('xl/sharedStrings.xml'));
   const shared = (ssXml.match(/<si>[\s\S]*?<\/si>/g) || []).map((si) =>
     decodeEntities((si.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map((t) => t.replace(/<[^>]+>/g, '')).join('')));
-  const sheetName = z.names.filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort()[0];
-  if (!sheetName) throw new Error('לא נמצא גיליון בקובץ');
-  const xml = await z.text(sheetName);
+  const sheets = z.names.filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))
+    .sort((a, b) => parseInt(a.match(/(\d+)\.xml$/)[1], 10) - parseInt(b.match(/(\d+)\.xml$/)[1], 10));
+  if (!sheets.length) throw new Error('לא נמצא גיליון בקובץ');
+  // All sheets are read (MAX splits one statement into several sheets with the same columns).
   const rows = [];
-  for (const rowXml of xml.match(/<row[\s\S]*?<\/row>/g) || []) {
-    const row = [];
-    for (const c of rowXml.match(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g) || []) {
-      const ref = (c.match(/\br="([A-Z]+\d+)"/) || [])[1];
-      const t = (c.match(/\bt="(\w+)"/) || [])[1];
-      let v = (c.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
-      if (t === 's') v = shared[Number(v)];
-      else if (t === 'inlineStr') v = decodeEntities(((c.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1]) || '');
-      else if (v != null) v = decodeEntities(v);
-      const idx = ref ? colIndex(ref) : row.length;
-      row[idx] = v == null ? '' : String(v).trim();
+  for (const sheetName of sheets) {
+    const xml = noNs(await z.text(sheetName));
+    for (const rowXml of xml.match(/<row[\s\S]*?<\/row>/g) || []) {
+      const row = [];
+      for (const c of rowXml.match(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g) || []) {
+        const ref = (c.match(/\br="([A-Z]+\d+)"/) || [])[1];
+        const t = (c.match(/\bt="(\w+)"/) || [])[1];
+        let v = (c.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
+        if (t === 's') v = shared[Number(v)];
+        else if (t === 'inlineStr') v = decodeEntities(((c.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1]) || '');
+        else if (v != null) v = decodeEntities(v);
+        const idx = ref ? colIndex(ref) : row.length;
+        row[idx] = v == null ? '' : String(v).trim();
+      }
+      for (let i = 0; i < row.length; i++) if (row[i] == null) row[i] = '';
+      if (row.some((x) => x !== '')) rows.push(row);
     }
-    for (let i = 0; i < row.length; i++) if (row[i] == null) row[i] = '';
-    if (row.some((x) => x !== '')) rows.push(row);
   }
   return rows;
 }
@@ -183,7 +189,8 @@ const COLS = {
   credit: ['בזכות', 'זכות', 'זיכוי'],
   balance: ['היתרה', 'יתרה'],
   type: ['סוג עסקה', 'סוג'],
-  notes: ['הערות', 'פרטים נוספים'],
+  notes: ['הערות', 'הערה', 'פרטים נוספים'],
+  info: ['מידע נוסף'],
   reference: ['אסמכתא', 'אסמכתה'],
   category: ['קטגוריה'],
 };
@@ -221,16 +228,19 @@ export function detectSource(map) {
   return 'other';
 }
 
+// expected money direction per kind (+1 in, -1 out), used to apply kind-rules safely
+const F_DIR = { income: 1, gift: 1, refund: 1, reimbursement: 1, savings_withdrawal: 1, transfer_in: 1, expense: -1, card_bill: -1, savings_deposit: -1, transfer_out: -1, cash_withdrawal: -1 };
+
 const BANK_PATTERNS = [
   { re: /משכורת|שכר עבודה|salary/i, kind: 'income', review: false },
   { re: /מקס איט|max it|^max\b|\bmax\b|לאומי קארד|ישראכרט|(?:^|\s)כאל(?:\s|$)|כרטיסי אשראי|ויזה|דיינרס|אמריקן אקספרס/i, kind: 'card_bill', review: false },
   { re: /משיכת מזומן|כספומט|משיכה מכספומט/i, kind: 'cash_withdrawal', review: false },
   { re: /פקדון|פיקדון|חיסכון|חסכון|קופת גמל להשקעה/i, kind: null, review: true, savings: true },
-  { re: /העברה|bit|ביט|פייבוקס|paybox/i, kind: null, review: true, transfer: true },
+  { re: /העברה|\bbit\b|(^|[\s-])ביט|פייבוקס|paybox/i, kind: null, review: true, transfer: true },
 ];
 
 // Turn raw rows into candidate transactions. No storage side effects.
-export function buildCandidates(rows, { header, source, methodId, rules, existing, anchorDate }) {
+export function buildCandidates(rows, { header, source, methodId, methodsByType = {}, rules, existing, anchorDate }) {
   const map = header.map;
   const out = [];
   const errors = [];
@@ -239,9 +249,22 @@ export function buildCandidates(rows, { header, source, methodId, rules, existin
   const seenInFile = {};
   for (let i = header.index + 1; i < rows.length; i++) {
     const r = rows[i];
+    if (i !== header.index && r.join('|') === (rows[header.index] || []).join('|')) continue; // repeated header (next sheet)
     const get = (f) => (map[f] != null ? r[map[f]] : undefined);
-    const date = parseDate(get('date'));
-    const merchant = (get('merchant') || '').trim();
+    let date = parseDate(get('date'));
+    let merchant = (get('merchant') || '').trim();
+    const info = String(get('info') || '').trim();
+    const issuerCategory = String(get('category') || '').trim();
+    let rowMethod = methodId;
+    let purchaseDate = null;
+    // Leumi: debit-card lines say "לאומי דביט"; the real merchant and purchase date are in "מידע נוסף".
+    const card = info.match(/בכרטיס המסתיים ב-\d+\s+ב-(.+)$/);
+    if (source === 'bank' && (card || /^לאומי דביט$/.test(merchant))) {
+      if (card) merchant = card[1].trim();
+      const pd = info.match(/מתאריך\s+(\d{1,2}\/\d{1,2}\/\d{2,4})/);
+      if (pd) purchaseDate = parseDate(pd[1]);
+      if (methodsByType.debit) rowMethod = methodsByType.debit;
+    }
     let amount = null, direction = -1; // -1 money out
     if (map.debit != null || map.credit != null) {
       const d = parseAmount(get('debit')), c = parseAmount(get('credit'));
@@ -263,19 +286,23 @@ export function buildCandidates(rows, { header, source, methodId, rules, existin
     }
     const typeText = `${get('type') || ''} ${get('notes') || ''}`;
     const inst = typeText.match(/תשלום\s*(\d+)\s*(?:מתוך|מ-|\/)\s*(\d+)/);
+    const postFromRow = parseDate(get('postDate')) || null;
     const tx = {
-      date, merchant, amount, methodId, source: 'import',
-      postDate: parseDate(get('postDate')) || null,
+      date: purchaseDate || date, merchant, amount, methodId: rowMethod, source: 'import',
+      postDate: purchaseDate ? date : postFromRow,
       chargeDate: parseDate(get('chargeDate')) || null,
       note: (get('notes') || '').trim(),
       installments: inst ? +inst[2] : 1,
       installmentNo: inst ? +inst[1] : null,
       kind: 'expense', categoryId: null, needsReview: false,
     };
+    if (issuerCategory) tx.issuerCategory = issuerCategory;
+    if (source === 'credit') tx.viaCard = true; // the bank sees it later, as the card's monthly charge
+    const patternText = `${merchant} ${info}`;
     if (source === 'bank') {
       if (direction === 1) { tx.kind = 'transfer_in'; tx.needsReview = true; }
       for (const p of BANK_PATTERNS) {
-        if (!p.re.test(merchant)) continue;
+        if (!p.re.test(patternText)) continue;
         if (p.kind) tx.kind = p.kind;
         if (p.savings) tx.kind = direction === 1 ? 'savings_withdrawal' : 'savings_deposit';
         if (p.transfer) tx.kind = direction === 1 ? 'transfer_in' : 'transfer_out';
@@ -290,10 +317,15 @@ export function buildCandidates(rows, { header, source, methodId, rules, existin
       tx.kind = 'refund';
     }
     if (tx.kind === 'expense' || tx.kind === 'refund') {
-      const c = classify(merchant, amount, rules);
+      const c = classify(`${patternText} | ${issuerCategory}`, amount, rules);
       if (c) {
         tx.categoryId = c.categoryId; if (c.kind) tx.kind = c.kind; tx.needsReview = tx.needsReview || c.needsReview; tx.ruleId = c.ruleId;
+        if (c.sharePct != null && c.sharePct < 100) tx.personalShare = Math.round(amount * c.sharePct) / 100;
       } else tx.needsReview = true;
+    }
+    if (!(tx.kind === 'expense' || tx.kind === 'refund') || tx.kind === 'transfer_in') {
+      const c = classify(`${patternText} | ${issuerCategory}`, amount, rules);
+      if (c && c.kind && direction === (F_DIR[c.kind] ?? direction)) { tx.kind = c.kind; tx.categoryId = c.categoryId || null; tx.needsReview = !!c.needsReview; tx.ruleId = c.ruleId; }
     }
     let fp = fingerprint(tx);
     seenInFile[fp] = (seenInFile[fp] || 0) + 1;

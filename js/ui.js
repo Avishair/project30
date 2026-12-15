@@ -1,6 +1,16 @@
 // Small DOM helpers, icons, sheets, toasts, dialogs.
 export { fmtMoney, fmtDate } from './core/finance.js';
 
+// Never render "null"/"false" or "[object …]" when a conditional child is empty or an array.
+if (typeof Element !== 'undefined' && !Element.prototype.__p30safe) {
+  const clean = (a) => a.flat(Infinity).filter((x) => x != null && x !== false);
+  for (const name of ['append', 'replaceChildren', 'prepend']) {
+    const orig = Element.prototype[name];
+    Element.prototype[name] = function (...a) { return orig.apply(this, clean(a)); };
+  }
+  Element.prototype.__p30safe = true;
+}
+
 export function h(tag, attrs, ...children) {
   const el = tag === 'svg' || attrs?.svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
   if (attrs) for (const [k, v] of Object.entries(attrs)) {
@@ -13,13 +23,14 @@ export function h(tag, attrs, ...children) {
     else if (v === true) el.setAttribute(k, '');
     else el.setAttribute(k, v);
   }
-  append(el, children);
+  appendList(el, children);
   return el;
 }
-function append(el, children) {
+export function append(el, ...children) { return appendList(el, children); }
+function appendList(el, children) {
   for (const c of children) {
     if (c == null || c === false) continue;
-    if (Array.isArray(c)) append(el, c);
+    if (Array.isArray(c)) appendList(el, c);
     else el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
 }

@@ -3,7 +3,7 @@ import * as sync from '../data/sync.js';
 import * as db from '../data/db.js';
 import * as C from '../data/crypto.js';
 import * as backup from '../data/backup.js';
-import { h, topbar, field, input, amountInput, select, seg, checkbox, openSheet, toast, num, fmtMoney, fmtDate, fmtInstant, relTime, empty, icon, confirmDialog } from '../ui.js';
+import { h, append, topbar, field, input, amountInput, select, seg, checkbox, openSheet, toast, num, fmtMoney, fmtDate, fmtInstant, relTime, empty, icon, confirmDialog } from '../ui.js';
 import { S, today, catOptions, navList } from './common.js';
 import { HOME_WIDGETS, demoData, genericStarter, uid, defaultSettings } from '../core/model.js';
 import { METHOD_TYPES, KINDS } from '../core/finance.js';
@@ -165,21 +165,24 @@ export function renderRules() {
     const cat = select(catOptions(st), r0?.categoryId);
     const kind = select([['', 'ללא שינוי'], ...Object.entries(KINDS).map(([k, v]) => [k, v.label])], r0?.kind || '');
     const min = amountInput({ value: r0?.amountMin ?? '' }), max = amountInput({ value: r0?.amountMax ?? '' });
-    let review = !!r0?.needsReview;
+    let review = !!r0?.needsReview, fallback = !!r0?.fallback;
+    const share = input({ type: 'number', inputmode: 'numeric', min: 0, max: 100, value: r0?.sharePct ?? '', placeholder: '100' });
     return h('form', { onsubmit: async (e) => {
       e.preventDefault();
       if (!match.value.trim()) return toast('נא להזין טקסט לזיהוי');
-      await store.put('rules', { ...(r0 || {}), match: match.value.trim(), categoryId: cat.value || null, kind: kind.value || null, amountMin: min.value === '' ? null : num(min.value), amountMax: max.value === '' ? null : num(max.value), needsReview: review }, { logText: `כלל סיווג: ${match.value}` });
+      await store.put('rules', { ...(r0 || {}), match: match.value.trim(), categoryId: cat.value || null, kind: kind.value || null, amountMin: min.value === '' ? null : num(min.value), amountMax: max.value === '' ? null : num(max.value), needsReview: review, fallback, sharePct: share.value === '' ? null : Math.max(0, Math.min(100, Number(share.value))) }, { logText: `כלל סיווג: ${match.value}` });
       api.close();
-    } }, field('בית העסק מכיל', match), field('קטגוריה', cat), field('סוג תנועה', kind),
+    } }, field('הטקסט מכיל (בית עסק, פרטי העברה או קטגוריית חברת האשראי)', match), field('קטגוריה', cat), field('סוג תנועה', kind),
       h('div', { class: 'grid2' }, field('מסכום', min), field('עד סכום', max)),
+      field('החלק האישי שלי באחוזים (לחשבון משותף, למשל 50)', share),
       checkbox('לסמן לבדיקה (הסיווג לא ודאי)', review, (v) => { review = v; }),
+      checkbox('כלל כללי — להפעיל רק אם אין כלל ספציפי יותר', fallback, (v) => { fallback = v; }),
       h('div', { class: 'btn-row mt' }, h('button', { class: 'btn', type: 'submit' }, 'שמירה'),
         r0 ? h('button', { class: 'btn secondary', type: 'button', onclick: async () => { api.close(); await store.trash('rules', r0.id); } }, 'מחיקה') : null));
   });
   return h('div', null, topbar('כללי סיווג', { back: '#/settings', actions: [h('button', { class: 'btn small', onclick: () => sheet(null) }, 'הוספה')] }),
     st.rules.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, st.rules.map((r) => h('button', { class: 'row', onclick: () => sheet(r) },
-      h('div', { class: 'grow' }, h('div', { class: 'title' }, r.match), h('div', { class: 'meta' }, `${catN(r.categoryId)}${r.amountMin != null || r.amountMax != null ? ` · ${r.amountMin ?? 0}–${r.amountMax ?? '∞'} ₪` : ''}${r.needsReview ? ' · לבדיקה' : ''}`))))) : empty('אין כללים עדיין. כשמסווגים בית עסק חדש, המערכת תציע ליצור כלל.'),
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, r.match), h('div', { class: 'meta' }, `${catN(r.categoryId)}${r.amountMin != null || r.amountMax != null ? ` · ${r.amountMin ?? 0}–${r.amountMax ?? '∞'} ₪` : ''}${r.sharePct != null && r.sharePct !== '' ? ` · חלקי ${r.sharePct}%` : ''}${r.fallback ? ' · כללי' : ''}${r.needsReview ? ' · לבדיקה' : ''}`))))) : empty('אין כללים עדיין. כשמסווגים בית עסק חדש, המערכת תציע ליצור כלל.'),
     h('p', { class: 'tiny muted' }, 'הכלל הראשון שמתאים קובע. עסקה בלי כלל מתאים מסומנת לבדיקה ולא מסווגת בכוח.'));
 }
 
@@ -259,7 +262,7 @@ export function renderSyncSettings() {
     box.append(h('section', { class: 'card glass' }, h('p', { style: { marginTop: 0 } }, 'הנתונים נשמרים כרגע רק במכשיר הזה.'), h('button', { class: 'btn', onclick: () => connectCloud() }, 'חיבור לסנכרון')));
     return box;
   }
-  box.append(
+  append(box, 
     h('section', { class: 'card glass' },
       h('div', { class: 'stack small' },
         row('מצב', stateText[st.state] || st.state), row('משתמש', sync.currentUserEmail() || '—'),
@@ -374,7 +377,7 @@ export function renderBackup() {
       });
     }
   } });
-  box.append(topbar('גיבוי ושחזור', { back: '#/more' }),
+  append(box, topbar('גיבוי ושחזור', { back: '#/more' }),
     h('section', { class: 'card glass' }, h('h2', null, 'גיבוי מוצפן לקובץ'),
       h('p', { class: 'small', style: { marginTop: 0 } }, 'קובץ JSON מוצפן עם כל הנתונים. לשחזור צריך את הביטוי הסודי או את מפתח השחזור. באייפון: בחר "שמירה בקבצים" ← iCloud Drive.'),
       h('div', { class: 'small muted mb' }, `גיבוי אחרון: ${s.lastBackupAt ? fmtInstant(s.lastBackupAt) : 'עדיין לא'}`),
@@ -389,7 +392,7 @@ export function renderBackup() {
 function storeKey() { return store.currentKey(); }
 
 // ---------- Trash ----------
-const COLL_HE = { transactions: 'עסקה', categories: 'קטגוריה', goals: 'מטרה', commitments: 'התחייבות', recurring: 'חיוב קבוע', rules: 'כלל', methods: 'אמצעי תשלום', anchors: 'יתרה' };
+const COLL_HE = { docs: 'מסמך / מחשבה', transactions: 'עסקה', categories: 'קטגוריה', goals: 'מטרה', commitments: 'התחייבות', recurring: 'חיוב קבוע', rules: 'כלל', methods: 'אמצעי תשלום', anchors: 'יתרה' };
 export function renderTrash() {
   const items = store.trashed();
   return h('div', null, topbar('סל מחזור', { back: '#/more', actions: items.length ? [h('button', { class: 'btn small secondary', onclick: async () => {

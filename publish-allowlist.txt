@@ -19,6 +19,7 @@ js/data/store.js
 js/data/sync.js
 js/screens/common.js
 js/screens/finance.js
+js/screens/goaldoc.js
 js/screens/goals.js
 js/screens/home.js
 js/screens/import.js

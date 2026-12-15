@@ -1,7 +1,7 @@
 import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
 import { addDays, addMonths, isoOfInstant, diffDays } from '../core/dates.js';
-import { h, money, progress, fmtMoney, fmtDate, fmtInstant, topbar, field, input, amountInput, select, seg, checkbox, openSheet, toast, num, empty, balanceChart, icon, confirmDialog } from '../ui.js';
+import { h, append, money, progress, fmtMoney, fmtDate, fmtInstant, topbar, field, input, amountInput, select, seg, checkbox, openSheet, toast, num, empty, balanceChart, icon, confirmDialog } from '../ui.js';
 import { S, today, catName, methodName, catOptions, methodOptions, navList } from './common.js';
 import { quickAdd } from './quickadd.js';
 import { uid } from '../core/model.js';
@@ -243,7 +243,7 @@ export function renderTx(params) {
         h('button', { class: 'btn small ghost', onclick: () => { selected.clear(); draw(); drawBulk(); } }, 'ביטול'))));
   }
   const review = state.transactions.filter((x) => x.needsReview).length;
-  wrap.append(
+  append(wrap, 
     topbar('עסקאות', { back: '#/fin', actions: [h('button', { class: 'btn small', onclick: () => quickAdd() }, 'הוספה')] }),
     review ? h('div', { class: 'seg mb' },
       h('button', { 'aria-pressed': String(!onlyReview), onclick: (e) => { onlyReview = false; e.target.parentNode.children[1].setAttribute('aria-pressed', 'false'); e.target.setAttribute('aria-pressed', 'true'); draw(); } }, 'הכול'),

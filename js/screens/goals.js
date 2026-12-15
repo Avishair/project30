@@ -4,6 +4,7 @@ import * as F from '../core/finance.js';
 import { h, topbar, field, input, amountInput, select, seg, openSheet, toast, num, progress, fmtMoney, fmtDate, empty, icon, confirmDialog } from '../ui.js';
 import { S, today } from './common.js';
 import { uid } from '../core/model.js';
+import { goalsTabs } from './goaldoc.js';
 
 const STATUS = { active: 'פעילה', paused: 'מושהית', done: 'הושלמה', archived: 'בארכיון' };
 
@@ -44,6 +45,7 @@ export function renderGoals(params) {
       g.targetDate ? h('div', { class: 'tiny muted mt' }, `תאריך יעד: ${fmtDate(g.targetDate, { year: true })}`) : null);
   };
   return h('div', null, topbar('המטרות שלי', { sub: `${store.settings().targetYear || ''}`, actions: [h('button', { class: 'btn small', onclick: () => goalSheet(null) }, 'מטרה חדשה')] }),
+    goalsTabs('goals'),
     h('div', { class: 'mb' }, seg([['active', 'פעילות'], ['all', 'הכול'], ['archived', 'ארכיון']], show, (v) => { location.hash = `#/goals?show=${v}`; })),
     goals.length ? goals.map(card) : empty(show === 'archived' ? 'אין מטרות בארכיון.' : 'עוד לא הוגדרו מטרות. אפשר להוסיף ידנית או לייבא מקובץ נתוני הפתיחה.', h('button', { class: 'btn', onclick: () => goalSheet(null) }, 'מטרה חדשה')),
     h('p', { class: 'tiny muted mt' }, 'אחוזי התקדמות מוצגים רק למטרות שאפשר למדוד במספר. קרן הביטחון מחושבת לפי כסף שנצבר בפועל.'));

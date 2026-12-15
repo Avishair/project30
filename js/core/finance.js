@@ -205,6 +205,7 @@ export function currentAnchor(state) {
 export function bankEffect(tx, state) {
   const k = KINDS[tx.kind];
   if (!k) return null;
+  if (tx.viaCard) return null; // card transactions reach the bank as the card's monthly charge
   const mt = methodType(state, tx.methodId);
   if (!k.alwaysBank && !(mt === 'bank' || mt === 'debit')) return null;
   const date = tx.postDate || tx.date;
@@ -284,6 +285,27 @@ export function nextSalary(state, today) {
 }
 
 // ---------- Forecast ----------
+// Next card charge strictly after a purchase date (e.g. charge day 10: 10.9→10.10, 7.10→10.10).
+export function nextChargeDate(iso, day) {
+  let d = dateInMonth(+iso.slice(0, 4), +iso.slice(5, 7), day);
+  if (d <= iso) d = addMonths(d, 1);
+  return d;
+}
+// Share of each category's recent spending that went on a credit card (0..1).
+export function creditShareByCategory(state, today) {
+  const since = addDays(today, -120);
+  const tot = {}, card = {};
+  for (const tx of state.transactions || []) {
+    const k = KINDS[tx.kind];
+    if (!k || k.budget !== 1 || !tx.categoryId || tx.date < since) continue;
+    const a = personalAmount(tx);
+    tot[tx.categoryId] = (tot[tx.categoryId] || 0) + a;
+    if (tx.viaCard || methodType(state, tx.methodId) === 'credit') card[tx.categoryId] = (card[tx.categoryId] || 0) + a;
+  }
+  const out = {};
+  for (const id of Object.keys(tot)) if (tot[id] >= 50) out[id] = (card[id] || 0) / tot[id];
+  return out;
+}
 export const SCENARIOS = {
   optimistic: { label: 'אופטימי', factor: 0.85 },
   realistic: { label: 'ריאלי', factor: 1 },
@@ -329,30 +351,58 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
   }
   for (const x of extra) events.push({ ...x, kind: x.kind || 'known', source: x.source || 'extra' });
 
-  // Estimated consumption
+  // Card transactions already recorded but not yet charged: known future bank outflows.
+  const chargeDay = Number(state.settings.creditChargeDay) || null;
+  if (chargeDay) {
+    const byDate = {};
+    for (const tx of state.transactions || []) {
+      if (!tx.viaCard && methodType(state, tx.methodId) !== 'credit') continue;
+      const k = KINDS[tx.kind];
+      if (!k) continue;
+      const sign = k.budget === -1 || k.bank === 1 ? 1 : -1;
+      const cd = tx.chargeDate || nextChargeDate(tx.date, chargeDay);
+      if (cd < today || cd <= anchorDate || cd > horizon) continue;
+      if (tx.installments > 1 && !tx.installmentNo) {
+        // manual installment purchase: one charge per month
+        const n = Math.max(1, Number(tx.installments));
+        for (let i = 0; i < n; i++) { const d = addMonths(cd, i); if (d <= horizon) byDate[d] = (byDate[d] || 0) + sign * tx.amount / n; }
+      } else byDate[cd] = (byDate[cd] || 0) + sign * tx.amount;
+    }
+    for (const [d, a] of Object.entries(byDate)) if (Math.abs(a) >= 0.01) events.push({ date: d, amount: r2(a), label: 'חיוב כרטיס אשראי צפוי (עסקאות שנרשמו)', source: 'card', kind: 'known', note: 'לפי עסקאות האשראי שכבר רשומות' });
+  }
+
+  // Estimated consumption. Spending that usually goes on the credit card reaches the bank
+  // only on the card's charge day, so that share is moved there.
   const factor = (SCENARIOS[scenario] || SCENARIOS.realistic).factor;
   if (includeEstimates) {
     const linked = new Set((state.categories || []).filter((c) => c.linkedRecurringId).map((c) => c.id));
+    const share = chargeDay ? creditShareByCategory(state, today) : {};
     let cyc = cycleOf(today, sd);
     let guard = 0;
+    const cardEst = {};
     while (cyc.start <= horizon && guard++ < 24) {
       const { items, rollover } = budgetFor(state, cyc.key);
       const spent = spendingByCategory(state, cyc.key);
-      let remaining = 0;
+      let remainingNow = 0, remainingCard = 0;
       for (const c of state.categories || []) {
         if (c.archived || linked.has(c.id)) continue;
         const planned = (items[c.id] || 0) + (rollover[c.id] || 0);
-        remaining += Math.max(0, planned - (spent[c.id] || 0));
+        const rem = Math.max(0, planned - (spent[c.id] || 0));
+        const f = share[c.id] || 0;
+        remainingCard += rem * f; remainingNow += rem * (1 - f);
       }
       const from = maxISO(cyc.start, today);
       const to = cyc.end < horizon ? cyc.end : horizon;
       const daysLeft = diffDays(from, cyc.end) + 1;
-      const perDay = (remaining * factor) / daysLeft;
-      if (perDay > 0) for (let d = from; d <= to; d = addDays(d, 1)) {
-        events.push({ date: d, amount: r2(-perDay), label: 'אומדן צריכה לפי התקציב', source: 'estimate', kind: 'estimate', note: '' });
+      const perDayNow = (remainingNow * factor) / daysLeft;
+      const perDayCard = (remainingCard * factor) / daysLeft;
+      for (let d = from; d <= to; d = addDays(d, 1)) {
+        if (perDayNow > 0) events.push({ date: d, amount: r2(-perDayNow), label: 'אומדן צריכה לפי התקציב', source: 'estimate', kind: 'estimate', note: '' });
+        if (perDayCard > 0) { const cd = nextChargeDate(d, chargeDay); if (cd <= horizon) cardEst[cd] = (cardEst[cd] || 0) + perDayCard; }
       }
       cyc = cycleByKey(shiftCycleKey(cyc.key, 1), sd);
     }
+    for (const [d, a] of Object.entries(cardEst)) events.push({ date: d, amount: r2(-a), label: 'אומדן הוצאות באשראי (ביום חיוב הכרטיס)', source: 'estimate', kind: 'estimate', note: '' });
   }
 
   events.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount));
@@ -577,12 +627,14 @@ export function fingerprint(tx) {
 
 export function classify(merchant, amount, rules) {
   const m = String(merchant || '').toLowerCase();
-  for (const r of rules || []) {
+  // Specific rules first; "fallback" rules (e.g. by the card issuer's category) last.
+  const ordered = (rules || []).slice().sort((a, b) => (a.fallback ? 1 : 0) - (b.fallback ? 1 : 0));
+  for (const r of ordered) {
     if (r.disabled || !r.match) continue;
     if (!m.includes(String(r.match).toLowerCase())) continue;
     if (r.amountMin != null && r.amountMin !== '' && amount < Number(r.amountMin)) continue;
     if (r.amountMax != null && r.amountMax !== '' && amount > Number(r.amountMax)) continue;
-    return { categoryId: r.categoryId || null, kind: r.kind || null, needsReview: !!r.needsReview, ruleId: r.id };
+    return { categoryId: r.categoryId || null, kind: r.kind || null, needsReview: !!r.needsReview, ruleId: r.id, sharePct: r.sharePct == null || r.sharePct === '' ? null : Number(r.sharePct) };
   }
   return null;
 }
