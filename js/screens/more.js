@@ -411,8 +411,8 @@ export function renderConflicts() {
     h('p', { class: 'small muted' }, 'אותו פריט נערך בשני מכשירים לפני שהספיק להסתנכרן. בחר איזו גרסה לשמור — שום דבר לא נמחק בלי החלטה שלך.'),
     list.length ? list.map((c) => h('section', { class: 'card glass' }, h('h2', null, `${COLL_HE[c.collection] || c.collection}: ${c.local?.name || c.local?.merchant || c.remote?.name || c.remote?.merchant || c.id}`),
       h('div', { class: 'grid2' },
-        h('div', null, h('div', { class: 'title small' }, 'במכשיר הזה'), h('pre', { class: 'tiny', style: { whiteSpace: 'pre-wrap', direction: 'rtl' } }, show(c.local)), h('button', { class: 'btn small block', onclick: () => store.resolveConflict(c.key, 'local') }, 'לשמור את זו')),
-        h('div', null, h('div', { class: 'title small' }, 'בענן (ממכשיר אחר)'), h('pre', { class: 'tiny', style: { whiteSpace: 'pre-wrap', direction: 'rtl' } }, c.remoteDeleted ? '(נמחק במכשיר האחר)' : show(c.remote)), h('button', { class: 'btn small secondary block', onclick: () => store.resolveConflict(c.key, 'remote') }, 'לשמור את זו'))))) : empty('אין התנגשויות.'));
+        h('div', null, h('div', { class: 'title small' }, 'במכשיר הזה'), h('pre', { class: 'tiny', style: { whiteSpace: 'pre-wrap', direction: 'rtl' } }, show(c.local)), h('button', { class: 'btn small block', onclick: () => store.resolveConflict(c.key, 'local') }, 'לשמור את גרסת המכשיר הזה')),
+        h('div', null, h('div', { class: 'title small' }, 'בענן (ממכשיר אחר)'), h('pre', { class: 'tiny', style: { whiteSpace: 'pre-wrap', direction: 'rtl' } }, c.remoteDeleted ? '(נמחק במכשיר האחר)' : show(c.remote)), h('button', { class: 'btn small secondary block', onclick: () => store.resolveConflict(c.key, 'remote') }, 'לשמור את גרסת הענן'))))) : empty('אין התנגשויות.'));
 }
 
 // ---------- Change log ----------

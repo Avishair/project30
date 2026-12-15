@@ -42,8 +42,9 @@ export async function load() {
     try { state.data[r.collection].set(r.id, await decryptJSON(state.dek, r, r.key)); }
     catch { state.decryptErrors++; }
   }
-  if (!state.data.settings.get('main')) await put('settings', defaultSettings(), { silent: true });
-  await migrate();
+  // Do NOT write default settings here: on a new device the real settings arrive from the cloud
+  // a moment later, and a local default record would collide with them. settings() falls back to defaults.
+  if (state.data.settings.get('main')) await migrate();
   emit();
 }
 
