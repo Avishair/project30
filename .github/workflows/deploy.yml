@@ -1,0 +1,51 @@
+name: Deploy PROJECT 30
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Copy only the allowlisted files
+        run: |
+          set -euo pipefail
+          mkdir _site
+          while IFS= read -r f || [ -n "$f" ]; do
+            case "$f" in ''|'#'*) continue;; esac
+            if [ ! -f "$f" ]; then echo "Missing file: $f"; exit 1; fi
+            mkdir -p "_site/$(dirname "$f")"
+            cp "$f" "_site/$f"
+          done < publish-allowlist.txt
+          if find _site -type f | grep -Ei 'seed|private|opening-data|\.csv$|\.xlsx?$|\.sql$|backup-.*\.json$'; then
+            echo "Refusing to publish personal-looking files"; exit 1
+          fi
+          if grep -E 'sb_secret_|service_role|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]*cm9sZSI6InNlcnZpY2Vfcm9sZS' _site/config.js; then
+            echo "A secret key was found in config.js — never publish it"; exit 1
+          fi
+          echo "Publishing $(find _site -type f | wc -l) files"
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
