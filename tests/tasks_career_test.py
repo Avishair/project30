@@ -16,7 +16,7 @@ async def main():
         n_all = await page.locator('.row').count()
         await page.click('text=משימה חדשה'); await page.fill('.sheet input[placeholder="מה צריך לעשות?"]', 'לבדוק תלוש שכר')
         await page.evaluate("document.querySelector('.sheet input[type=date]').value = new Date().toISOString().slice(0,10)")
-        await page.click('.sheet button:has-text("הוספת תת־משימה")'); await page.fill('.sheet .flex input:not([type=checkbox])', 'להוריד מהפורטל')
+        await page.click('.sheet button:has-text("הוספת תת-משימה")'); await page.fill('.sheet .flex input:not([type=checkbox])', 'להוריד מהפורטל')
         await page.click('.sheet button[type=submit]'); await page.wait_for_timeout(500)
         await page.goto(URL+'#/tasks?view=today'); await page.wait_for_timeout(400)
         today_has = await page.locator('text=לבדוק תלוש שכר').count()

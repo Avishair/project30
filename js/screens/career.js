@@ -30,9 +30,9 @@ export function renderCareer(params) {
     body = [
       h('section', { class: 'card glass' }, h('h2', null, 'שכר מול יעד'),
         h('div', { class: 'grid2' },
-          h('div', null, h('div', { class: 'small muted' }, 'נטו נוכחי'), h('div', { class: 'mid' }, sal.currentNet ? fmtMoney(sal.currentNet) : '—'), h('div', { class: 'tiny muted' }, `יעד ${sal.netTarget ? fmtMoney(sal.netTarget) : '—'} · מינימום ${sal.netMin ? fmtMoney(sal.netMin) : '—'}`)),
-          h('div', null, h('div', { class: 'small muted' }, 'ברוטו נוכחי'), h('div', { class: 'mid' }, sal.currentGross ? fmtMoney(sal.currentGross) : '—'), h('div', { class: 'tiny muted' }, `${sal.grossVerified ? 'אומת בתלוש' : 'טרם אומת'} · יעד ${sal.grossTarget ? fmtMoney(sal.grossTarget) : '—'} · רף מעבר ${sal.grossMinSwitch ? fmtMoney(sal.grossMinSwitch) : '—'}`))),
-        sal.currentNet && sal.netTarget ? h('div', { class: 'mt' }, progress(sal.currentNet / sal.netTarget, 'blue'), h('div', { class: 'tiny muted mt' }, gap > 0 ? `חסרים ${fmtMoney(gap)} נטו בחודש ליעד — ${fmtMoney(gap * 12)} בשנה.` : 'הגעת ליעד הנטו.')) : null,
+          h('div', null, h('div', { class: 'small muted' }, 'נטו נוכחי'), h('div', { class: 'mid' }, sal.currentNet ? fmtMoney(sal.currentNet) : '-'), h('div', { class: 'tiny muted' }, `יעד ${sal.netTarget ? fmtMoney(sal.netTarget) : '-'} · מינימום ${sal.netMin ? fmtMoney(sal.netMin) : '-'}`)),
+          h('div', null, h('div', { class: 'small muted' }, 'ברוטו נוכחי'), h('div', { class: 'mid' }, sal.currentGross ? fmtMoney(sal.currentGross) : '-'), h('div', { class: 'tiny muted' }, `${sal.grossVerified ? 'אומת בתלוש' : 'טרם אומת'} · יעד ${sal.grossTarget ? fmtMoney(sal.grossTarget) : '-'} · רף מעבר ${sal.grossMinSwitch ? fmtMoney(sal.grossMinSwitch) : '-'}`))),
+        sal.currentNet && sal.netTarget ? h('div', { class: 'mt' }, progress(sal.currentNet / sal.netTarget, 'blue'), h('div', { class: 'tiny muted mt' }, gap > 0 ? `חסרים ${fmtMoney(gap)} נטו בחודש ליעד - ${fmtMoney(gap * 12)} בשנה.` : 'הגעת ליעד הנטו.')) : null,
         h('div', { class: 'btn-row mt' }, h('a', { class: 'btn small secondary', href: '#/settings/general' }, 'עדכון שכר ויעדים'))),
       h('div', { class: 'section-title between' }, h('span', null, 'אבני דרך ומשימות בקריירה'), h('button', { class: 'btn small secondary', onclick: () => taskSheet(null, { goalId: careerGoals[0]?.id }) }, 'משימה')),
       open.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, open.slice(0, 10).map((it) => taskRow(it, t))) : empty('אין משימות פתוחות בקריירה.'),
@@ -49,7 +49,7 @@ export function renderCareer(params) {
       entries.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, entries.map((e) => h('button', { class: 'row', style: { alignItems: 'flex-start' }, onclick: () => logSheet(e) },
         h('span', { class: `pill ${e.type === 'achievement' ? 'green' : e.type === 'feedback' ? 'blue' : ''}` }, LOG_TYPES[e.type]),
         h('div', { class: 'grow' }, h('div', { class: 'title' }, e.title), h('div', { class: 'meta' }, [fmtDate(e.date, { year: true }), e.client, e.from].filter(Boolean).join(' · ')),
-          e.impact ? h('div', { class: 'small', style: { marginTop: '4px' } }, e.impact) : null)))) : empty('יומן ריק. כדאי לרשום כל הצלחה, יוזמה או פידבק כשהם קורים — זה חומר הגלם לשיחת השכר.'),
+          e.impact ? h('div', { class: 'small', style: { marginTop: '4px' } }, e.impact) : null)))) : empty('יומן ריק. כדאי לרשום כל הצלחה, יוזמה או פידבק כשהם קורים - זה חומר הגלם לשיחת השכר.'),
     ];
   } else if (tab === 'talk') body = talkPrep();
   else body = opportunities();
@@ -69,7 +69,7 @@ function logSheet(e0, type = 'achievement') {
     return h('form', { onsubmit: async (ev) => {
       ev.preventDefault();
       if (!title.value.trim()) return toast('נא למלא כותרת');
-      await store.put('career', { ...e, type: tp, title: title.value.trim(), date: date.value, client: client.value.trim(), from: from.value.trim(), details: details.value, impact: impact.value }, { logText: `קריירה — ${LOG_TYPES[tp]}: ${title.value}` });
+      await store.put('career', { ...e, type: tp, title: title.value.trim(), date: date.value, client: client.value.trim(), from: from.value.trim(), details: details.value, impact: impact.value }, { logText: `קריירה - ${LOG_TYPES[tp]}: ${title.value}` });
       api.close();
     } }, h('div', { class: 'field' }, seg(Object.entries(LOG_TYPES), tp, (v) => { tp = v; })),
       field('כותרת', title), h('div', { class: 'grid2' }, field('תאריך', date), field('לקוח / פרויקט', client)), field('ממי', from), field('פרטים', details), field('השפעה / תוצאה', impact),
@@ -92,7 +92,7 @@ function requestSheet(r0) {
     return h('form', { onsubmit: async (e) => {
       e.preventDefault();
       const out = await store.put('career', { ...r, date: date.value || null, withWhom: who.value.trim(), asked: num(asked.value), status: status.value, response: response.value, commitments: commitments.value, followUp: follow.value || null }, { logText: 'עודכנה בקשת שכר' });
-      if (makeTask && out.followUp) await store.put('tasks', { id: uid('t'), title: `מעקב אחר תשובה — ${out.withWhom || 'בקשת שכר'}`, dueDate: out.followUp, priority: 1, status: 'open', subtasks: [], goalId: store.all('goals').find((g) => /קריירה/.test(g.category || ''))?.id || null, career: true });
+      if (makeTask && out.followUp) await store.put('tasks', { id: uid('t'), title: `מעקב אחר תשובה - ${out.withWhom || 'בקשת שכר'}`, dueDate: out.followUp, priority: 1, status: 'open', subtasks: [], goalId: store.all('goals').find((g) => /קריירה/.test(g.category || ''))?.id || null, career: true });
       api.close();
     } }, h('div', { class: 'grid2' }, field('תאריך', date), field('עם מי', who)), field('סכום שביקשתי', asked), field('סטטוס', status), field('תשובה', response), field('התחייבויות', commitments), field('מועד מעקב', follow),
       !r0 ? checkbox('ליצור משימת מעקב בתאריך הזה', makeTask, (v) => { makeTask = v; }) : null,
@@ -118,17 +118,17 @@ function talkPrep() {
   for (const el of Object.values(f)) el.addEventListener('change', save);
   const summary = () => {
     const chosen = entries.filter((e) => include[e.id] !== false);
-    const lines = ['הכנה לשיחת שכר', '', `בקשה: ${f.askGross.value ? fmtMoney(num(f.askGross.value)) + ' ברוטו' : '—'} · רף מינימלי: ${f.minGross.value ? fmtMoney(num(f.minGross.value)) : '—'}`, '', 'המסר המרכזי:', f.why.value || '—', '', 'הישגים ויוזמות:'];
-    for (const e of chosen.filter((x) => x.type !== 'feedback')) lines.push(`• ${e.title}${e.client ? ' (' + e.client + ')' : ''}${e.impact ? ' — ' + e.impact : ''}`);
+    const lines = ['הכנה לשיחת שכר', '', `בקשה: ${f.askGross.value ? fmtMoney(num(f.askGross.value)) + ' ברוטו' : '-'} · רף מינימלי: ${f.minGross.value ? fmtMoney(num(f.minGross.value)) : '-'}`, '', 'המסר המרכזי:', f.why.value || '-', '', 'הישגים ויוזמות:'];
+    for (const e of chosen.filter((x) => x.type !== 'feedback')) lines.push(`• ${e.title}${e.client ? ' (' + e.client + ')' : ''}${e.impact ? ' - ' + e.impact : ''}`);
     const fb = chosen.filter((x) => x.type === 'feedback');
-    if (fb.length) { lines.push('', 'פידבקים:'); for (const e of fb) lines.push(`• "${e.title}"${e.from ? ' — ' + e.from : ''}`); }
-    lines.push('', 'מידע על השוק:', f.market.value || '—', '', 'שאלות:', f.questions.value || '—', '', 'תוכנית ב׳:', f.planB.value || '—');
+    if (fb.length) { lines.push('', 'פידבקים:'); for (const e of fb) lines.push(`• "${e.title}"${e.from ? ' - ' + e.from : ''}`); }
+    lines.push('', 'מידע על השוק:', f.market.value || '-', '', 'שאלות:', f.questions.value || '-', '', 'תוכנית ב׳:', f.planB.value || '-');
     return lines.join('\n');
   };
   return [
     h('section', { class: 'card glass' }, h('h2', null, 'הסכום'),
       h('div', { class: 'grid2' }, field('אבקש (ברוטו)', f.askGross), field('הרף המינימלי שלי', f.minGross)),
-      h('p', { class: 'tiny muted', style: { margin: 0 } }, `היעד שבהגדרות: ${sal.grossTarget ? fmtMoney(sal.grossTarget) : '—'} ברוטו (עדיין בבחינה). המערכת לא מחשבת מס — נטו יאומת מהתלוש.`)),
+      h('p', { class: 'tiny muted', style: { margin: 0 } }, `היעד שבהגדרות: ${sal.grossTarget ? fmtMoney(sal.grossTarget) : '-'} ברוטו (עדיין בבחינה). המערכת לא מחשבת מס - נטו יאומת מהתלוש.`)),
     h('section', { class: 'card glass' }, field('המסר המרכזי', f.why), field('שוק העבודה', f.market), field('שאלות', f.questions), field('תוכנית ב׳', f.planB)),
     h('div', { class: 'section-title' }, `טיעונים מהיומן (${entries.length})`),
     entries.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, entries.map((e) => h('label', { class: 'row', style: { cursor: 'pointer', alignItems: 'flex-start' } },
@@ -148,12 +148,12 @@ function opportunities() {
   const current = { id: 'current', company: 'המשרה הנוכחית', role: '', gross: sal.currentGross, net: sal.currentNet, benefits: '', scores: (store.get('career', 'current-scores') || {}).scores || {} };
   const cols = [current, ...opps.filter((o) => !['declined', 'rejected'].includes(o.status))];
   const avg = (o) => { const v = SCORES.map(([k]) => Number(o.scores?.[k])).filter((x) => x >= 1); return v.length ? (v.reduce((a, b) => a + b, 0) / v.length) : null; };
-  const cell = (v) => h('td', { style: { padding: '8px 10px', borderTop: '1px solid var(--line)', whiteSpace: 'nowrap' } }, v ?? '—');
+  const cell = (v) => h('td', { style: { padding: '8px 10px', borderTop: '1px solid var(--line)', whiteSpace: 'nowrap' } }, v ?? '-');
   return [
     h('div', { class: 'btn-row mb' }, h('button', { class: 'btn small', onclick: () => oppSheet(null) }, 'הזדמנות חדשה'), h('button', { class: 'btn small secondary', onclick: () => oppSheet(current, true) }, 'דירוג המשרה הנוכחית')),
     opps.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, opps.map((o) => h('button', { class: 'row', onclick: () => oppSheet(o) },
       h('div', { class: 'grow' }, h('div', { class: 'title' }, `${o.company}${o.role ? ' · ' + o.role : ''}`), h('div', { class: 'meta' }, `${OPP_STATUS[o.status]}${o.gross ? ' · ' + fmtMoney(o.gross) + ' ברוטו' : ''}${o.appliedAt ? ' · הוגש ' + fmtDate(o.appliedAt) : ''}`)),
-      h('span', { class: 'pill' }, OPP_STATUS[o.status])))) : empty('אין הזדמנויות פתוחות. העדיפות שלך היא להישאר אם יהיה אופק מתאים — כאן מתעדים אלטרנטיבות כשהן מופיעות.'),
+      h('span', { class: 'pill' }, OPP_STATUS[o.status])))) : empty('אין הזדמנויות פתוחות. העדיפות שלך היא להישאר אם יהיה אופק מתאים - כאן מתעדים אלטרנטיבות כשהן מופיעות.'),
     cols.length > 1 ? [h('div', { class: 'section-title' }, 'השוואה'),
       h('div', { class: 'card glass', style: { padding: 0, overflowX: 'auto' } }, h('table', { style: { borderCollapse: 'collapse', width: '100%', fontSize: '14px' } },
         h('thead', null, h('tr', null, h('th', { style: { textAlign: 'right', padding: '10px' } }, ''), cols.map((c) => h('th', { style: { textAlign: 'right', padding: '10px' } }, c.company)))),
@@ -163,7 +163,7 @@ function opportunities() {
           h('tr', null, cell('תנאים נוספים'), cols.map((c) => cell(c.benefits || null))),
           SCORES.map(([k, l]) => h('tr', null, cell(l), cols.map((c) => cell(c.scores?.[k] ? `${c.scores[k]}/5` : null)))),
           h('tr', null, cell(h('strong', null, 'ממוצע דירוגים')), cols.map((c) => cell(avg(c) != null ? h('strong', null, avg(c).toFixed(1)) : null)))))),
-      h('p', { class: 'tiny muted' }, 'הדירוגים שלך, 1–5. הנטו מוזן ידנית — אין כאן חישוב מס. ההשוואה עוזרת להחליט, לא מחליטה במקומך.')] : null,
+      h('p', { class: 'tiny muted' }, 'הדירוגים שלך, 1-5. הנטו מוזן ידנית - אין כאן חישוב מס. ההשוואה עוזרת להחליט, לא מחליטה במקומך.')] : null,
   ];
 }
 

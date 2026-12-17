@@ -4,18 +4,14 @@ import { addDays, diffDays } from '../core/dates.js';
 import { cycleOf } from '../core/finance.js';
 import { saveFile } from '../data/backup.js';
 import { h, topbar, field, input, select, seg, openSheet, toast, empty, icon, fmtDate, confirmDialog } from '../ui.js';
-import { today } from './common.js';
+import { today, goalTabs } from './common.js';
 import { uid } from '../core/model.js';
 
 const PRI = { 1: 'גבוהה', 2: 'רגילה', 3: 'נמוכה' };
 const VIEWS = [['today', 'היום'], ['week', 'השבוע'], ['month', 'החודש'], ['quarter', 'הרבעון'], ['overdue', 'באיחור'], ['goal', 'לפי מטרה'], ['all', 'הכול'], ['done', 'הושלמו']];
 let view = 'today';
 
-export function tabs(active) {
-  return h('div', { class: 'mb' }, seg([['goals', 'מטרות'], ['tasks', 'משימות'], ['career', 'קריירה'], ['suggest', 'המלצות'], ['doc', 'מסמך המטרות']], active, (v) => {
-    location.hash = { goals: '#/goals', tasks: '#/tasks', career: '#/career', suggest: '#/suggest', doc: '#/goals/doc' }[v];
-  }));
-}
+export function tabs(active) { return goalTabs(active); }
 
 // Unified items: real tasks + dated/undated milestones of active goals.
 export function allItems() {
@@ -85,8 +81,7 @@ export function renderTasks(params) {
     body = Object.entries(groups).map(([g, arr]) => [h('div', { class: 'section-title' }, `${g} (${arr.length})`), h('div', { class: 'card glass list', style: { padding: 0 } }, arr.map((it) => row(it, t)))]);
   } else body = h('div', { class: 'card glass list', style: { padding: 0 } }, list.map((it) => row(it, t)));
   return h('div', null,
-    topbar('משימות', { sub: overdue ? `${overdue} באיחור` : 'משימות ואבני דרך במקום אחד', actions: [h('button', { class: 'btn small', onclick: () => taskSheet(null) }, 'משימה חדשה')] }),
-    tabs('tasks'),
+    topbar('משימות', { sub: overdue ? `${overdue} באיחור` : 'משימות ואבני דרך במקום אחד', actions: [h('button', { class: 'btn small primary', onclick: () => taskSheet(null) }, 'משימה חדשה')] }),
     h('div', { class: 'mb' }, seg(VIEWS, view, (v) => { view = v; location.hash = `#/tasks?view=${v}`; })),
     body,
     h('div', { class: 'btn-row mt' },
@@ -111,7 +106,7 @@ export function taskSheet(t0, preset = {}) {
       const ti = input({ value: s.title }); ti.addEventListener('input', () => { s.title = ti.value; });
       return h('div', { class: 'flex', style: { marginBottom: '8px' } }, h('input', { type: 'checkbox', checked: !!s.done, style: { width: '22px', height: '22px' }, onchange: (e) => { s.done = e.target.checked; } }), ti,
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'הסרה', onclick: () => { tk.subtasks.splice(i, 1); drawSubs(); } }, icon('close', 16)));
-    }), h('button', { class: 'btn small secondary', type: 'button', onclick: () => { tk.subtasks.push({ id: uid('st'), title: '', done: false }); drawSubs(); } }, 'הוספת תת־משימה'));
+    }), h('button', { class: 'btn small secondary', type: 'button', onclick: () => { tk.subtasks.push({ id: uid('st'), title: '', done: false }); drawSubs(); } }, 'הוספת תת-משימה'));
     drawSubs();
     const save = async (extra = {}) => {
       if (!title.value.trim()) return toast('נא לכתוב מה המשימה');
@@ -126,7 +121,7 @@ export function taskSheet(t0, preset = {}) {
       field('משימה', title), field('תיאור', desc),
       h('div', { class: 'grid2' }, field('מטרה', goal), field('תאריך יעד', due)),
       h('div', { class: 'field' }, h('span', null, 'עדיפות'), seg(Object.entries(PRI).map(([k, v]) => [Number(k), v]), priority, (v) => { priority = v; })),
-      h('div', { class: 'section-title', style: { margin: '6px 4px 8px' } }, 'תתי־משימות'), subBox,
+      h('div', { class: 'section-title', style: { margin: '6px 4px 8px' } }, 'תתי-משימות'), subBox,
       field('הערות', notes), t0 ? field('סטטוס', status) : null,
       t0?.postponements?.length ? h('details', { class: 'more' }, h('summary', null, `נדחתה ${t0.postponements.length} פעמים`), t0.postponements.map((p) => h('div', { class: 'tiny muted' }, `${fmtDate(p.from)} → ${fmtDate(p.to)}${p.reason ? ' · ' + p.reason : ''}`))) : null,
       h('div', { class: 'btn-row mt' }, h('button', { class: 'btn', type: 'submit' }, 'שמירה'),
@@ -139,13 +134,13 @@ function postponeSheet(tk) {
   openSheet('דחיית משימה', (api) => {
     const t = today();
     const to = input({ type: 'date', value: addDays(tk.dueDate && tk.dueDate > t ? tk.dueDate : t, 7) });
-    const reason = input({ placeholder: 'למה? (אופציונלי — עוזר לזהות דפוסים)' });
+    const reason = input({ placeholder: 'למה? (אופציונלי - עוזר לזהות דפוסים)' });
     const quick = (n) => h('button', { type: 'button', class: 'chip', onclick: () => { to.value = addDays(t, n); } }, n === 1 ? 'מחר' : n === 7 ? 'בעוד שבוע' : `בעוד ${n} ימים`);
     return h('form', { onsubmit: async (e) => {
       e.preventDefault();
       const post = [...(tk.postponements || []), { at: Date.now(), from: tk.dueDate, to: to.value, reason: reason.value.trim() }];
       await store.put('tasks', { ...tk, dueDate: to.value, postponements: post }, { logText: `נדחתה משימה: ${tk.title}` });
-      api.close(); toast(`נדחתה ל־${fmtDate(to.value)}`);
+      api.close(); toast(`נדחתה ל-${fmtDate(to.value)}`);
     } }, h('div', { class: 'chips mb' }, quick(1), quick(3), quick(7)), field('תאריך חדש', to), field('סיבה', reason), h('button', { class: 'btn block', type: 'submit' }, 'דחייה'));
   });
 }
@@ -158,7 +153,7 @@ function milestoneSheet(it) {
       e.preventDefault();
       const g = store.get('goals', it.goalId);
       const milestones = (g.milestones || []).map((m) => (m.id === it.ref.id ? { ...m, title: title.value.trim() || m.title, date: date.value || null } : m));
-      const changed = (it.date || '') !== (date.value || '') ? ` (תאריך ${it.date || '—'} → ${date.value || '—'})` : '';
+      const changed = (it.date || '') !== (date.value || '') ? ` (תאריך ${it.date || '-'} → ${date.value || '-'})` : '';
       await store.put('goals', { ...g, milestones, history: [...(g.history || []), { at: Date.now(), text: `עודכנה אבן דרך: ${title.value}${changed}` }].slice(-200) });
       api.close();
     } }, h('p', { class: 'small muted', style: { marginTop: 0 } }, `חלק מהמטרה "${it.goalName}"`), field('כותרת', title), field('תאריך', date),

@@ -1,13 +1,23 @@
 // PROJECT 30 service worker — generated. Caches the app shell only; never caches API calls or data.
-const VERSION = 'p30-6556c83581';
+const VERSION = 'p30-7463e023a9';
 const SHELL = [
   "./",
   "./config.js",
   "./css/app.css",
+  "./fonts/OFL-Heebo.txt",
+  "./fonts/heebo-he-400.woff2",
+  "./fonts/heebo-he-500.woff2",
+  "./fonts/heebo-he-600.woff2",
+  "./fonts/heebo-he-700.woff2",
+  "./fonts/heebo-la-400.woff2",
+  "./fonts/heebo-la-500.woff2",
+  "./fonts/heebo-la-600.woff2",
+  "./fonts/heebo-la-700.woff2",
   "./icons/apple-touch-icon.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/icon-maskable-512.png",
+  "./icons/logo.svg",
   "./index.html",
   "./js/app.js",
   "./js/core/dates.js",

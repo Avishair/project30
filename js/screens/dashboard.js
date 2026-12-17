@@ -1,7 +1,7 @@
 // Spending dashboard: where the money went, per budget cycle. Facts from recorded data only.
 import * as F from '../core/finance.js';
 import { h, topbar, seg, money, fmtMoney, fmtDate, empty, progress } from '../ui.js';
-import { S, today, catName, methodName } from './common.js';
+import { S, today, catName, methodName , finTabs } from './common.js';
 import { addDays, dayOfWeek } from '../core/dates.js';
 
 let cycleOffset = 0;
@@ -42,7 +42,7 @@ function trendBars(points) {
   const H = 120;
   return h('div', { style: { display: 'flex', gap: '10px', padding: '6px 2px 0' }, role: 'img', 'aria-label': 'הוצאות לפי מחזור' },
     points.map((p) => h('div', { style: { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', minWidth: 0 }, title: `${p.label}: הוצאות ${fmtMoney(p.spent)}${p.planned ? `, תקציב ${fmtMoney(p.planned)}` : ''}${p.income ? `, הכנסה ${fmtMoney(p.income)}` : ''}` },
-      h('span', { class: 'tiny', style: { whiteSpace: 'nowrap' } }, p.spent ? fmtMoney(p.spent) : '—'),
+      h('span', { class: 'tiny', style: { whiteSpace: 'nowrap' } }, p.spent ? fmtMoney(p.spent) : '-'),
       h('div', { style: { position: 'relative', width: '100%', maxWidth: '44px', height: `${H}px` } },
         h('div', { style: { position: 'absolute', bottom: 0, left: 0, right: 0, height: `${Math.max(2, (p.spent / max) * H)}px`, background: p.current ? 'var(--blue)' : 'rgba(91,112,131,.45)', borderRadius: '6px 6px 2px 2px' } }),
         p.planned ? h('div', { style: { position: 'absolute', left: '-4px', right: '-4px', bottom: `${(p.planned / max) * H}px`, height: '2px', background: 'var(--text)', opacity: '.45' } }) : null),
@@ -68,7 +68,7 @@ function foodFocus(state, key, isCurrent, t) {
   const tx = state.transactions.filter((x) => W.has(x.categoryId) && F.KINDS[x.kind]?.budget === 1 && x.date >= cyc.start && x.date <= cyc.end);
   const wTotal = sumFor(W, key);
   const daysWithBuy = new Set(tx.map((x) => x.date)).size;
-  const merch = {}; for (const x of tx) { const m = x.merchant || '—'; merch[m] = merch[m] || { n: 0, s: 0 }; merch[m].n++; merch[m].s += F.personalAmount(x); }
+  const merch = {}; for (const x of tx) { const m = x.merchant || '-'; merch[m] = merch[m] || { n: 0, s: 0 }; merch[m].n++; merch[m].s += F.personalAmount(x); }
   const top = Object.entries(merch).sort((a, b) => b[1].s - a[1].s).slice(0, 4);
   const hist = [];
   for (let i = 3; i >= 0; i--) { const k = F.shiftCycleKey(key, -i); hist.push({ k, w: sumFor(W, k), g: sumFor(G, k), o: sumFor(O, k) }); }
@@ -78,7 +78,7 @@ function foodFocus(state, key, isCurrent, t) {
   const mName = (k) => ['', 'ינו׳', 'פבר׳', 'מרץ', 'אפר׳', 'מאי', 'יוני', 'יולי', 'אוג׳', 'ספט׳', 'אוק׳', 'נוב׳', 'דצמ׳'][+k.slice(5, 7)];
   const maxH = Math.max(1, ...hist.map((x) => x.w));
   return [
-    h('section', { class: 'card glass' }, h('h2', null, 'אוכל — כל הסוגים'),
+    h('section', { class: 'card glass' }, h('h2', null, 'אוכל - כל הסוגים'),
       h('div', { class: 'between' }, h('div', { class: 'big' }, money(food)), h('div', { class: 'small muted', style: { textAlign: 'left' } }, variableTotal ? `${Math.round((food / variableTotal) * 100)}% מההוצאות המשתנות` : '')),
       h('div', { class: 'mt' }, barList([
         { label: 'סופר ומכולת', value: sumFor(G, key) }, { label: 'אוכל ושתייה בעבודה', value: wTotal }, { label: 'מסעדות ומשלוחים', value: sumFor(O, key) },
@@ -86,14 +86,14 @@ function foodFocus(state, key, isCurrent, t) {
     W.size ? h('section', { class: 'card glass' }, h('h2', null, 'בעבודה'),
       h('div', { class: 'grid2' },
         h('div', null, h('div', { class: 'mid' }, money(wTotal)), h('div', { class: 'tiny muted' }, budgetW ? `מתוך ${fmtMoney(budgetW)}` : '')),
-        h('div', null, h('div', { class: 'mid' }, workdays ? fmtMoney(wTotal / workdays) : '—'), h('div', { class: 'tiny muted' }, `ממוצע ליום עבודה (${workdays} ימי א׳–ה׳)`))),
+        h('div', null, h('div', { class: 'mid' }, workdays ? fmtMoney(wTotal / workdays) : '-'), h('div', { class: 'tiny muted' }, `ממוצע ליום עבודה (${workdays} ימי א׳-ה׳)`))),
       h('div', { class: 'grid2 mt' },
-        h('div', null, h('div', { class: 'title' }, `${tx.length}`), h('div', { class: 'tiny muted' }, `קניות · ב־${daysWithBuy} ימים שונים`)),
-        h('div', null, h('div', { class: 'title' }, tx.length ? fmtMoney(wTotal / tx.length, { decimals: true }) : '—'), h('div', { class: 'tiny muted' }, 'ממוצע לקנייה'))),
+        h('div', null, h('div', { class: 'title' }, `${tx.length}`), h('div', { class: 'tiny muted' }, `קניות · ב-${daysWithBuy} ימים שונים`)),
+        h('div', null, h('div', { class: 'title' }, tx.length ? fmtMoney(wTotal / tx.length, { decimals: true }) : '-'), h('div', { class: 'tiny muted' }, 'ממוצע לקנייה'))),
       top.length ? h('div', { class: 'mt' }, h('div', { class: 'tiny muted mb' }, 'איפה'), top.map(([m, v]) => h('div', { class: 'between small', style: { padding: '4px 0' } }, h('span', { class: 'ellipsis' }, `${m} · ${v.n}×`), money(v.s)))) : null,
-      h('div', { class: 'tiny muted mt mb' }, 'ב־4 המחזורים האחרונים'),
+      h('div', { class: 'tiny muted mt mb' }, 'ב-4 המחזורים האחרונים'),
       h('div', { style: { display: 'flex', gap: '10px', alignItems: 'flex-end', height: '90px' } }, hist.map((x) => h('div', { style: { flex: 1, textAlign: 'center' }, title: `${mName(x.k)}: ${fmtMoney(x.w)}` },
-        h('div', { class: 'tiny' }, x.w ? fmtMoney(x.w) : '—'),
+        h('div', { class: 'tiny' }, x.w ? fmtMoney(x.w) : '-'),
         h('div', { style: { height: `${Math.max(2, (x.w / maxH) * 56)}px`, background: x.k === key ? 'var(--blue)' : 'rgba(91,112,131,.45)', borderRadius: '6px 6px 2px 2px', margin: '4px auto 0', maxWidth: '40px' } }),
         h('div', { class: 'tiny muted' }, mName(x.k))))),
       h('p', { class: 'tiny muted', style: { marginBottom: 0 } }, 'לפי עסקאות שסווגו ל"אוכל ושתייה בעבודה". עסקאות שעדיין מסומנות לבדיקה בלי קטגוריה לא נכללות.')) : null,
@@ -129,7 +129,7 @@ export function renderDashboard(params = {}) {
     if (!k || k.budget !== 1) continue;
     const part = F.budgetSlices(tx, sd).filter((x) => x.cycleKey === key).reduce((a, x) => a + x.amount, 0) || (tx.categoryId || tx.splits?.length ? 0 : F.personalAmount(tx));
     if (!part) continue;
-    const m = tx.merchant || '—';
+    const m = tx.merchant || '-';
     merch[m] = merch[m] || { n: 0, sum: 0 }; merch[m].n++; merch[m].sum += part;
     const mt = tx.viaCard ? 'credit' : F.methodType(state, tx.methodId);
     meth[mt] = (meth[mt] || 0) + part;
@@ -148,18 +148,18 @@ export function renderDashboard(params = {}) {
   }
 
   const nav = seg([[-2, 'לפני חודשיים'], [-1, 'מחזור קודם'], [0, 'המחזור הנוכחי']], cycleOffset, (v) => { cycleOffset = v; location.hash = '#/fin/dash?c=' + v; });
-  if (!hasData) return h('div', null, topbar('לוח הוצאות', { back: '#/fin' }), empty('עוד אין עסקאות. אחרי ייבוא או הוספת הוצאות יופיע כאן הפילוח.'));
+  if (!hasData) return h('div', null, topbar('לוח הוצאות'), finTabs('dash'), empty('עוד אין עסקאות. אחרי ייבוא או הוספת הוצאות יופיע כאן הפילוח.'));
   const pace = isCurrent && prev.total ? (cur.total / elapsed) * cur.cyc.days : null;
   return h('div', null,
-    topbar('לוח הוצאות', { back: '#/fin', sub: `${fmtDate(cur.cyc.start, { year: true })} – ${fmtDate(cur.cyc.end, { year: true })}` }),
+    topbar('לוח הוצאות', { sub: `מחזור ${fmtDate(cur.cyc.start)} עד ${fmtDate(cur.cyc.end, { year: true })}` }), finTabs('dash'),
     h('div', { class: 'mb' }, nav),
     h('section', { class: 'card glass' },
       h('div', { class: 'grid2' },
         h('div', null, h('h2', null, 'הוצאות במחזור'), h('div', { class: 'big' }, money(cur.total)), h('div', { class: 'small muted mt' }, `מתוך תקציב ${fmtMoney(planned)}`)),
-        h('div', null, h('h2', null, 'מול המחזור הקודם'), h('div', { class: 'mid', style: { marginTop: '6px' } }, prev.total ? money(cur.total - (isCurrent ? prev.total * (elapsed / prev.cyc.days) : prev.total), { sign: true }) : '—'),
+        h('div', null, h('h2', null, 'מול המחזור הקודם'), h('div', { class: 'mid', style: { marginTop: '6px' } }, prev.total ? money(cur.total - (isCurrent ? prev.total * (elapsed / prev.cyc.days) : prev.total), { sign: true }) : '-'),
           h('div', { class: 'tiny muted mt' }, prev.total ? (isCurrent ? `לעומת אותו שלב במחזור הקודם (${elapsed} ימים)` : `המחזור הקודם: ${fmtMoney(prev.total)}`) : 'אין נתונים למחזור הקודם'))),
       h('div', { class: 'mt' }, progress(planned ? cur.total / planned : 0, cur.total > planned ? 'red' : 'blue')),
-      pace ? h('div', { class: 'tiny muted mt' }, `בקצב הנוכחי: כ־${fmtMoney(pace)} עד סוף המחזור. זו הקצנה של הקצב, לא תחזית ודאית.`) : null,
+      pace ? h('div', { class: 'tiny muted mt' }, `בקצב הנוכחי: כ-${fmtMoney(pace)} עד סוף המחזור. זו הקצנה של הקצב, לא תחזית ודאית.`) : null,
       cur.income ? h('div', { class: 'small mt' }, 'הכנסות שנכנסו במחזור: ', money(cur.income), ' · ', h('span', { class: cur.income - cur.total < 0 ? 'neg' : 'pos' }, `${cur.income - cur.total >= 0 ? 'עודף' : 'גירעון'} ${fmtMoney(Math.abs(cur.income - cur.total))}`)) : null),
     foodFocus(state, key, isCurrent, t),
     h('div', { class: 'grid2 mb' },
@@ -168,7 +168,7 @@ export function renderDashboard(params = {}) {
     h('section', { class: 'card glass' }, h('h2', null, 'הוצאות משתנות לפי קטגוריה'), variable.length ? barList(variable, max) : h('div', { class: 'muted small' }, 'אין')),
     h('section', { class: 'card glass' }, h('h2', null, 'הוצאות קבועות לפי קטגוריה'), fixed.length ? barList(fixed, max) : h('div', { class: 'muted small' }, 'אין'),
       h('p', { class: 'tiny muted', style: { marginBottom: 0 } }, 'הקו הדק מסמן את התקציב של הקטגוריה.')),
-    h('section', { class: 'card glass' }, h('h2', null, 'הוצאות ב־6 המחזורים האחרונים'), trendBars(trend), h('p', { class: 'tiny muted', style: { marginBottom: 0 } }, 'הקו האופקי בכל עמודה מסמן את התקציב של אותו מחזור. מחזורים בלי עסקאות מיובאות נראים נמוכים — זה חוסר בנתונים, לא חיסכון.')),
+    h('section', { class: 'card glass' }, h('h2', null, 'הוצאות ב-6 המחזורים האחרונים'), trendBars(trend), h('p', { class: 'tiny muted', style: { marginBottom: 0 } }, 'הקו האופקי בכל עמודה מסמן את התקציב של אותו מחזור. מחזורים בלי עסקאות מיובאות נראים נמוכים - זה חוסר בנתונים, לא חיסכון.')),
     topMerch.length ? h('section', { class: 'card glass' }, h('h2', null, 'בתי העסק המובילים במחזור'),
       h('div', { class: 'list', style: { margin: '0 -18px -10px' } }, topMerch.map(([m, v]) => h('a', { class: 'row', href: `#/fin/tx?q=${encodeURIComponent(m)}`, onclick: () => {} },
         h('div', { class: 'grow' }, h('div', { class: 'title ellipsis' }, m), h('div', { class: 'meta' }, `${v.n} עסקאות`)), money(v.sum))))) : null,

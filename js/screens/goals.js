@@ -25,18 +25,18 @@ export function renderGoals(params) {
     const ms = g.milestones || [];
     const done = ms.filter((x) => x.done).length;
     const next = ms.filter((x) => !x.done).sort((a, b) => ((a.date || '9') < (b.date || '9') ? -1 : 1))[0];
-    const fmtV = (v) => (g.unit === 'money' || ['emergency_fund', 'net_salary', 'gross_salary', 'overdraft'].includes(g.metricSource) ? fmtMoney(v) : v == null ? '—' : String(v));
+    const fmtV = (v) => (g.unit === 'money' || ['emergency_fund', 'net_salary', 'gross_salary', 'overdraft'].includes(g.metricSource) ? fmtMoney(v) : v == null ? '-' : String(v));
     return h('section', { class: 'card glass' },
       h('div', { class: 'between' },
         h('button', { style: { background: 'none', border: 0, padding: 0, textAlign: 'right', cursor: 'pointer', flex: 1, minWidth: 0 }, onclick: () => goalSheet(g) },
-          h('div', { class: 'tiny muted' }, `עדיפות ${g.priority || '—'}${g.category ? ' · ' + g.category : ''}${g.status !== 'active' ? ' · ' + STATUS[g.status] : ''}${g.quarter ? ' · ' + g.quarter : ''}`),
+          h('div', { class: 'tiny muted' }, `עדיפות ${g.priority || '-'}${g.category ? ' · ' + g.category : ''}${g.status !== 'active' ? ' · ' + STATUS[g.status] : ''}${g.quarter ? ' · ' + g.quarter : ''}`),
           h('div', { class: 'mid', style: { fontSize: '20px', marginTop: '2px' } }, g.name)),
         g.status === 'active' || g.status === 'paused' ? h('div', { class: 'flex', style: { gap: '4px' } },
           h('button', { class: 'icon-btn', 'aria-label': 'העלאת עדיפות', onclick: () => move(g, -1) }, icon('up', 18)),
           h('button', { class: 'icon-btn', 'aria-label': 'הורדת עדיפות', onclick: () => move(g, 1) }, icon('down', 18))) : null),
       g.why ? h('p', { class: 'small muted', style: { margin: '8px 0 0' } }, g.why) : null,
       m.pct != null ? h('div', { class: 'mt' }, h('div', { class: 'between small' }, h('span', { class: 'muted' }, g.metricLabel || F.METRIC_SOURCES[g.metricSource]), h('span', null, `${fmtV(m.current)} / ${fmtV(m.target)} · ${Math.round(m.pct * 100)}%`)), progress(m.pct, 'green'))
-        : h('div', { class: 'tiny muted mt' }, g.metricSource === 'none' || !g.metricSource ? 'מטרה איכותית — ההתקדמות נמדדת באבני הדרך' : 'אין עדיין ערך נוכחי או יעד מספרי'),
+        : h('div', { class: 'tiny muted mt' }, g.metricSource === 'none' || !g.metricSource ? 'מטרה איכותית - ההתקדמות נמדדת באבני הדרך' : 'אין עדיין ערך נוכחי או יעד מספרי'),
       ms.length ? h('div', { class: 'mt' }, h('div', { class: 'between small' }, h('span', { class: 'muted' }, 'אבני דרך ומשימות'), h('span', null, `${done}/${ms.length}`)), progress(done / ms.length, 'blue'),
         h('div', { class: 'stack mt' }, ms.slice().sort((a, b) => (a.done - b.done) || ((a.date || '9') < (b.date || '9') ? -1 : 1)).slice(0, 6).map((x) =>
           h('label', { class: 'check', style: { minHeight: '36px' } }, h('input', { type: 'checkbox', checked: !!x.done, onchange: (e) => toggleMs(g, x.id, e.target.checked) }),
@@ -44,7 +44,7 @@ export function renderGoals(params) {
         ms.length > 6 ? h('button', { class: 'btn small ghost', onclick: () => goalSheet(g) }, `עוד ${ms.length - 6}…`) : null) : null,
       g.targetDate ? h('div', { class: 'tiny muted mt' }, `תאריך יעד: ${fmtDate(g.targetDate, { year: true })}`) : null);
   };
-  return h('div', null, topbar('המטרות שלי', { sub: `${store.settings().targetYear || ''}`, actions: [h('button', { class: 'btn small', onclick: () => goalSheet(null) }, 'מטרה חדשה')] }),
+  return h('div', null, topbar('המטרות שלי', { sub: `${store.settings().targetYear || ''}`, actions: [h('button', { class: 'btn small primary', onclick: () => goalSheet(null) }, 'מטרה חדשה')] }),
     goalsTabs('goals'),
     h('div', { class: 'mb' }, seg([['active', 'פעילות'], ['all', 'הכול'], ['archived', 'ארכיון']], show, (v) => { location.hash = `#/goals?show=${v}`; })),
     goals.length ? goals.map(card) : empty(show === 'archived' ? 'אין מטרות בארכיון.' : 'עוד לא הוגדרו מטרות. אפשר להוסיף ידנית או לייבא מקובץ נתוני הפתיחה.', h('button', { class: 'btn', onclick: () => goalSheet(null) }, 'מטרה חדשה')),
@@ -103,7 +103,7 @@ export function goalSheet(g0) {
         dependsOn: deps.value ? [deps.value] : [], notes: notes.value, milestones: (g.milestones || []).filter((m) => m.title.trim()),
       };
       const changes = [];
-      if (g0) for (const k of ['name', 'targetDate', 'status', 'targetValue', 'metricSource', 'currentValue']) if (String(g0[k] ?? '') !== String(out[k] ?? '')) changes.push(`${k}: ${g0[k] ?? '—'} → ${out[k] ?? '—'}`);
+      if (g0) for (const k of ['name', 'targetDate', 'status', 'targetValue', 'metricSource', 'currentValue']) if (String(g0[k] ?? '') !== String(out[k] ?? '')) changes.push(`${k}: ${g0[k] ?? '-'} → ${out[k] ?? '-'}`);
       out.history = [...(g.history || []), { at: Date.now(), text: g0 ? (changes.join(' · ') || 'עודכנה') : 'נוצרה' }].slice(-200);
       await store.put('goals', out, { logText: `${g0 ? 'עודכנה' : 'נוספה'} מטרה: ${out.name}` });
       api.close();
@@ -117,7 +117,7 @@ export function goalSheet(g0) {
       h('div', { class: 'grid2' }, field('ערך יעד', tgt), field('ערך פתיחה', base)),
       h('div', { class: 'section-title', style: { margin: '10px 4px' } }, 'אבני דרך ומשימות'), msBox,
       field('תלויה במטרה', deps), field('הערות', notes),
-      g0?.history?.length ? h('details', { class: 'more' }, h('summary', null, `היסטוריית שינויים (${g0.history.length})`), g0.history.slice().reverse().slice(0, 40).map((x) => h('div', { class: 'tiny muted' }, `${new Date(x.at).toLocaleDateString('he-IL')} — ${x.text}`))) : null,
+      g0?.history?.length ? h('details', { class: 'more' }, h('summary', null, `היסטוריית שינויים (${g0.history.length})`), g0.history.slice().reverse().slice(0, 40).map((x) => h('div', { class: 'tiny muted' }, `${new Date(x.at).toLocaleDateString('he-IL')} - ${x.text}`))) : null,
       h('div', { class: 'btn-row mt' }, h('button', { class: 'btn', type: 'submit' }, 'שמירה'),
         g0 ? h('button', { class: 'btn secondary', type: 'button', onclick: async () => {
           if (!(await confirmDialog({ title: 'מחיקת מטרה', text: 'המטרה תועבר לסל ותוכל לשחזר אותה. אם אתה רק רוצה להוציא אותה מהרשימה, עדיף לשנות סטטוס ל"בארכיון".', confirm: 'העברה לסל', danger: true }))) return;

@@ -59,9 +59,16 @@ const PATHS = {
   scale: 'M12 4v16M5 8h14M5 8l-3 7h6zM19 8l-3 7h6z',
   settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z',
   download: 'M12 4v12M7 11l5 5 5-5M5 20h14',
+  tasks: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm3.5 8 2.5 2.5 4.5-5',
+  eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Zm9.5 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+  eyeOff: 'M3 3l18 18M10.6 5.6A9.9 9.9 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3 3.8M6.3 6.8A16.7 16.7 0 0 0 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  menu: 'M4 7h16M4 12h16M4 17h16',
+  receipt: 'M6 3.5h12v17l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
+  idea: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
+  balance: 'M4 19h16M6 16V9M10 16V6M14 16v-5M18 16V8',
 };
 export function icon(name, size = 22) {
-  return h('svg', { svg: true, width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': name === 'more' ? 3 : 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+  return h('svg', { svg: true, width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': name === 'more' ? 3 : 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
     h('path', { svg: true, d: PATHS[name] || '' }));
 }
 
@@ -112,7 +119,7 @@ export function checkbox(label, checked, onChange) {
 }
 export function num(v) {
   if (v == null) return null;
-  const s = String(v).replace(/[,₪\s]/g, '').replace('−', '-');
+  const s = String(v).replace(/[,₪\s]/g, '').replace('\u2212', '-');
   if (s === '') return null;
   const n = Number(s);
   return Number.isFinite(n) ? n : NaN;
@@ -219,5 +226,83 @@ export function balanceChart(series, limit) {
     h('line', { svg: true, class: 'zero', x1: 0, x2: W, y1: y(0), y2: y(0), 'vector-effect': 'non-scaling-stroke' }),
     limit ? h('line', { svg: true, class: 'limit', x1: 0, x2: W, y1: y(-limit), y2: y(-limit), 'vector-effect': 'non-scaling-stroke' }) : null,
     h('polyline', { svg: true, class: 'line', points: pts, 'vector-effect': 'non-scaling-stroke' }));
+  return svg;
+}
+
+// ---------- Charts (approved: time runs left to right inside the RTL UI; value scale; dated axis) ----------
+const SVGNS = 'http://www.w3.org/2000/svg';
+function sv(tag, attrs = {}, text) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v);
+  if (text != null) el.textContent = text;
+  return el;
+}
+function niceStep(range) {
+  const raw = range / 4; const p = Math.pow(10, Math.floor(Math.log10(Math.max(1, raw))));
+  for (const m of [1, 2, 2.5, 5, 10]) if (raw <= m * p) return m * p;
+  return 10 * p;
+}
+const shortMoney = (v) => `${v < 0 ? '-' : ''}₪${Math.abs(Math.round(v)).toLocaleString('en-US')}`;
+const dm = (iso) => `${+iso.slice(8, 10)}.${+iso.slice(5, 7)}`;
+
+// series: [{date, balance}], marks: [{date, label}] (charges), endLabel: text at the last point
+export function chartWidth(max = 700, pad = 72) { const w = (document.getElementById('main')?.clientWidth || window.innerWidth) - pad; return Math.max(280, Math.min(max, w)); }
+export function forecastChart(series, { width = chartWidth(), height = 220, marks = [], endLabel = '', ink = '#2849D6', limit = 0, aria = 'תחזית יתרה לפי יום' } = {}) {
+  if (!series || series.length < 2) return null;
+  const vals = series.map((p) => p.balance);
+  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  const step = niceStep(hi - lo || 1000);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step; if (hi === lo) hi = lo + step;
+  const L = 58, R = 10, T = 16, B = 28;
+  const n = series.length - 1;
+  const X = (i) => L + (width - L - R) * (i / n);
+  const Y = (v) => T + (hi - v) * (height - T - B) / (hi - lo);
+  const svg = sv('svg', { class: 'chart', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': aria });
+  for (let v = lo; v <= hi + 0.5; v += step) {
+    const zero = Math.abs(v) < 0.5;
+    svg.append(sv('line', { x1: L, x2: width - R, y1: Y(v), y2: Y(v), stroke: '#17191C', 'stroke-opacity': zero ? 0.5 : 0.08 }));
+    svg.append(sv('text', { x: L - 8, y: Y(v) + 4, 'font-size': 11, 'text-anchor': 'end', fill: zero ? '#17191C' : '#565B63', 'font-weight': zero ? 600 : 400 }, shortMoney(v)));
+  }
+  if (limit && -limit >= lo) svg.append(sv('line', { x1: L, x2: width - R, y1: Y(-limit), y2: Y(-limit), stroke: '#B42318', 'stroke-dasharray': '3 4', 'stroke-opacity': 0.6 }));
+  let d = '';
+  series.forEach((p, i) => { d += i ? ` L${X(i).toFixed(1)},${Y(series[i - 1].balance).toFixed(1)} L${X(i).toFixed(1)},${Y(p.balance).toFixed(1)}` : `M${X(0).toFixed(1)},${Y(p.balance).toFixed(1)}`; });
+  const base = Y(Math.max(lo, Math.min(0, hi)));
+  svg.append(sv('path', { d: `${d} L${X(n).toFixed(1)},${base} L${X(0).toFixed(1)},${base} Z`, fill: ink, 'fill-opacity': 0.10 }));
+  svg.append(sv('path', { d, fill: 'none', stroke: ink, 'stroke-width': 2.4, 'stroke-linejoin': 'round' }));
+  const idx = (date) => series.findIndex((p) => p.date === date);
+  let lastLabelX = -999;
+  for (const m of marks) {
+    const i = idx(m.date); if (i < 0) continue;
+    const x = X(i); if (x - lastLabelX < 90) continue; lastLabelX = x;
+    svg.append(sv('text', { x: x + 4, y: Y(series[i].balance) - 8, 'font-size': 11, fill: '#3A3F47', 'text-anchor': x > width - 110 ? 'end' : 'start' }, m.label));
+  }
+  const imin = vals.indexOf(Math.min(...vals));
+  svg.append(sv('circle', { cx: X(0), cy: Y(vals[0]), r: 4, fill: ink }));
+  svg.append(sv('text', { x: X(0) + 6, y: Y(vals[0]) - 9, 'font-size': 12, 'font-weight': 700, fill: '#17191C' }, shortMoney(vals[0])));
+  svg.append(sv('circle', { cx: X(imin), cy: Y(vals[imin]), r: 5.5, fill: '#fff', stroke: ink, 'stroke-width': 2.5 }));
+  svg.append(sv('text', { x: X(imin) - 8, y: Y(vals[imin]) + 20, 'font-size': 12, 'font-weight': 700, fill: '#17191C', 'text-anchor': 'end' }, endLabel || shortMoney(vals[imin])));
+  const ticks = [0, Math.round(n / 3), Math.round((2 * n) / 3), n];
+  for (const i of [...new Set(ticks)]) {
+    const x = X(i);
+    svg.append(sv('line', { x1: x, x2: x, y1: height - B, y2: height - B + 4, stroke: '#17191C', 'stroke-opacity': 0.4 }));
+    svg.append(sv('text', { x, y: height - 10, 'font-size': 11, 'text-anchor': i === 0 ? 'start' : i === n ? 'end' : 'middle', fill: i === 0 || i === n ? '#17191C' : '#565B63', 'font-weight': i === 0 || i === n ? 600 : 400 }, i === 0 ? `היום ${dm(series[0].date)}` : dm(series[i].date)));
+  }
+  return svg;
+}
+
+// bars: [{label, value, current}] oldest first (left), values in ILS
+export function barsChart(bars, { width = 220, height = 110, aria = '' } = {}) {
+  if (!bars.length) return null;
+  const max = Math.max(...bars.map((b) => Math.abs(b.value)), 1);
+  const svg = sv('svg', { class: 'chart', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': aria, style: `max-width:${width}px` });
+  const bw = Math.min(34, (width - 8) / bars.length - 10);
+  bars.forEach((b, i) => {
+    const x = 4 + i * ((width - 8) / bars.length) + ((width - 8) / bars.length - bw) / 2;
+    const hh = Math.max(3, (Math.abs(b.value) / max) * (height - 42));
+    const y = height - 20 - hh;
+    svg.append(sv('rect', { x, y, width: bw, height: hh, rx: 3, fill: b.current ? '#2849D6' : '#C7D2FB' }));
+    svg.append(sv('text', { x: x + bw / 2, y: y - 5, 'font-size': 10.5, 'text-anchor': 'middle', fill: b.current ? '#17191C' : '#565B63', 'font-weight': b.current ? 700 : 400 }, b.valueLabel ?? shortMoney(b.value)));
+    svg.append(sv('text', { x: x + bw / 2, y: height - 5, 'font-size': 10.5, 'text-anchor': 'middle', fill: b.current ? '#17191C' : '#565B63', 'font-weight': b.current ? 700 : 400 }, b.label));
+  });
   return svg;
 }

@@ -154,7 +154,7 @@ export async function fileToRows(file) {
     const text = decodeBytes(u8);
     res = /<table|<tr/i.test(text.slice(0, 20000)) ? { rows: parseHtmlTables(text), format: 'html' } : { rows: parseDelimited(text), format: 'csv' };
   }
-  if (res.rows.length > LIMITS.rows) throw new Error(`יותר מ־${LIMITS.rows.toLocaleString('he-IL')} שורות. כדאי לייצא טווח תאריכים קצר יותר.`);
+  if (res.rows.length > LIMITS.rows) throw new Error(`יותר מ-${LIMITS.rows.toLocaleString('he-IL')} שורות. כדאי לייצא טווח תאריכים קצר יותר.`);
   return res;
 }
 
@@ -167,7 +167,7 @@ export function parseAmount(raw) {
   if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
   if (/-\s*$/.test(s)) { neg = true; s = s.replace(/-\s*$/, ''); }
   s = s.replace(/[₪$€\s‎‏]|ש"ח|ש״ח|ILS|NIS/gi, '');
-  if (s.startsWith('-') || s.startsWith('−')) { neg = !neg; s = s.slice(1); }
+  if (s.startsWith('-') || s.startsWith('\u2212')) { neg = !neg; s = s.slice(1); } // also the Unicode minus some banks export
   if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
   else s = s.replace(/,/g, '');
   if (!/^\d*\.?\d+$/.test(s)) return null;

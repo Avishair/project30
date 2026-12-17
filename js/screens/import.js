@@ -1,4 +1,4 @@
-// Import from bank / credit card files — parsed locally in the browser.
+// Import from bank / credit card files - parsed locally in the browser.
 import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
 import { fileToRows, parseDelimited, detectHeader, detectSource, buildCandidates, mergeImported, unmergeImported } from '../core/importer.js';
@@ -35,7 +35,7 @@ export function renderImport() {
 
   function drawMapping() {
     const hdr = rows[header.index] || [];
-    const colOpts = [['', '— לא קיים —'], ...hdr.map((c, i) => [String(i), c || `עמודה ${i + 1}`])];
+    const colOpts = [['', '- לא קיים -'], ...hdr.map((c, i) => [String(i), c || `עמודה ${i + 1}`])];
     const mapSel = {};
     const srcSeg = seg([['bank', 'עו״ש (בנק)'], ['credit', 'כרטיס אשראי'], ['other', 'אחר']], source, (v) => { source = v; });
     const mSel = select(methodOptions(state), methodId);
@@ -79,7 +79,7 @@ export function renderImport() {
       let matchCtl = null;
       if (c.match) {
         const m = c.match.ids.map(manualTx).filter(Boolean);
-        const opts = [['new', 'ייבוא כעסקה חדשה'], ...m.map((t) => ['merge:' + t.id, `מיזוג עם הזנה ידנית: ${t.merchant || '—'} · ${fmtDate(t.date)}`]), ['skip', 'דילוג על השורה']];
+        const opts = [['new', 'ייבוא כעסקה חדשה'], ...m.map((t) => ['merge:' + t.id, `מיזוג עם הזנה ידנית: ${t.merchant || '-'} · ${fmtDate(t.date)}`]), ['skip', 'דילוג על השורה']];
         const ms = select(opts, c.action === 'merge' ? 'merge:' + c.match.id : c.action, { style: { minHeight: '38px', padding: '6px 10px', fontSize: '14px' } });
         ms.addEventListener('change', () => {
           const v = ms.value;
@@ -94,7 +94,7 @@ export function renderImport() {
       const ks = select(kindOpts, c.tx.kind, { style: { minHeight: '38px', padding: '6px 10px', fontSize: '14px' } });
       ks.addEventListener('change', () => { c.tx.kind = ks.value; });
       return h('div', { class: 'row', style: { flexWrap: 'wrap', alignItems: 'flex-start' } }, inc,
-        h('div', { class: 'grow' }, h('div', { class: 'title ellipsis' }, c.tx.merchant || '—'),
+        h('div', { class: 'grow' }, h('div', { class: 'title ellipsis' }, c.tx.merchant || '-'),
           h('div', { class: 'meta' }, fmtDate(c.tx.date, { year: true }), c.tx.installmentNo ? ` · תשלום ${c.tx.installmentNo}/${c.tx.installments}` : '', c.tx.bankIncluded ? ' · כלול ביתרה שהוזנה' : '',
             c.duplicateOf ? h('span', { class: 'pill red', style: { marginInlineStart: '6px' } }, 'כפילות אפשרית') : null,
             c.match ? h('span', { class: 'pill blue', style: { marginInlineStart: '6px' } }, c.match.confidence === 'high' ? 'תואם להזנה ידנית' : 'אולי הוזנה ידנית') : null,
@@ -107,9 +107,9 @@ export function renderImport() {
         h('div', { class: 'stack small' },
           line('עסקאות שנמצאו', stats.found), line('חדשות', stats.fresh), stats.merged ? line('ימוזגו עם הזנות ידניות', stats.merged) : null, line('כפילויות אפשריות (לא ייובאו כברירת מחדל)', stats.duplicates),
           line('דורשות בדיקה', stats.review), line('יציאות (חדשות)', fmtMoney(stats.totalOut, { decimals: true })), line('כניסות (חדשות)', fmtMoney(stats.totalIn, { decimals: true })),
-          line('טווח תאריכים', stats.from ? `${fmtDate(stats.from, { year: true })} – ${fmtDate(stats.to, { year: true })}` : '—'),
+          line('טווח תאריכים', stats.from ? `${fmtDate(stats.from, { year: true })} - ${fmtDate(stats.to, { year: true })}` : '-'),
           line('שגיאות בפענוח', errors.length)),
-        errors.length ? h('details', { class: 'more' }, h('summary', null, 'הצג שגיאות'), errors.slice(0, 30).map((e) => h('div', { class: 'tiny muted' }, `שורה ${e.row}: ${e.reason} — ${e.text}`))) : null,
+        errors.length ? h('details', { class: 'more' }, h('summary', null, 'הצג שגיאות'), errors.slice(0, 30).map((e) => h('div', { class: 'tiny muted' }, `שורה ${e.row}: ${e.reason} - ${e.text}`))) : null,
         source === 'credit' ? h('div', { class: 'notice blue small mt' }, 'עסקאות האשראי נספרות בתקציב. החיוב החודשי של הכרטיס בעו״ש נספר רק בתזרים, ולכן אין ספירה כפולה.') : null,
         h('div', { class: 'btn-row mt' },
           h('button', { class: 'btn', onclick: () => commit() }, `ייבוא ${candidates.filter((c) => c.include).length} עסקאות`),
@@ -143,16 +143,16 @@ export function renderImport() {
 
   const imports = store.settings().imports || [];
   append(wrap, 
-    topbar('ייבוא נתונים', { back: '#/fin' }),
+    topbar('ייבוא עסקאות', { back: '#/fin', sub: 'הקובץ מפוענח במכשיר בלבד' }),
     h('div', { class: 'notice green small mb' }, 'הקובץ מפוענח כאן במכשיר. שום קובץ לא נשלח לשרת. רק העסקאות עצמן נשמרות, מוצפנות.'),
     h('section', { class: 'card glass' },
       h('label', { for: 'imp-file', class: 'btn block', style: { cursor: 'pointer' } }, 'בחירת קובץ (CSV / Excel)'), fileInput,
-      h('p', { class: 'tiny muted' }, 'לאומי: ייצוא תנועות עו״ש לאקסל. MAX: ייצוא פירוט עסקאות לאקסל. קובץ XLS ישן יש לשמור מחדש כ־XLSX או CSV.'),
+      h('p', { class: 'tiny muted' }, 'לאומי: ייצוא תנועות עו״ש לאקסל. MAX: ייצוא פירוט עסקאות לאקסל. קובץ XLS ישן יש לשמור מחדש כ-XLSX או CSV.'),
       h('div', { class: 'field mt' }, paste),
       h('button', { class: 'btn secondary block', onclick: () => { rows = parseDelimited(paste.value); format = 'טקסט'; afterRows(); } }, 'ניתוח הטקסט שהודבק')),
     stage,
     imports.length ? [h('div', { class: 'section-title' }, 'ייבואים אחרונים'), h('div', { class: 'card glass list', style: { padding: 0 } }, imports.map((im) => h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('div', { class: 'title' }, `${im.count} עסקאות`), h('div', { class: 'meta' }, `${new Date(im.at).toLocaleString('he-IL')}${im.from ? ` · ${fmtDate(im.from)}–${fmtDate(im.to)}` : ''}`)),
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, `${im.count} עסקאות`), h('div', { class: 'meta' }, `${new Date(im.at).toLocaleString('he-IL')}${im.from ? ` · ${fmtDate(im.from)}-${fmtDate(im.to)}` : ''}`)),
       h('button', { class: 'btn small secondary', onclick: async () => { if (await confirmDialog({ title: 'ביטול ייבוא', text: `כל ${im.count} העסקאות מהייבוא הזה יועברו לסל.`, confirm: 'ביטול הייבוא', danger: true })) undoImport(im.id); } }, 'ביטול'))))] : null);
   return wrap;
 }

@@ -39,7 +39,7 @@ export function quickAdd(existing = null, preset = {}) {
   const hist = merchantHistory(state);
   let suggestedCat = null;
 
-  openSheet(existing ? 'עריכת עסקה' : 'הוצאה חדשה', (api) => {
+  return openSheet(existing ? 'עריכת עסקה' : 'הוצאה חדשה', (api) => {
     const amount = amountInput({ class: 'input amount', placeholder: '0', 'aria-label': 'סכום בשקלים', value: tx.amount ?? '', autofocus: true });
     const merchant = input({ placeholder: 'בית עסק או תיאור', value: tx.merchant || '', list: 'merchants-dl', autocomplete: 'off' });
     const dl = h('datalist', { id: 'merchants-dl' }, [...hist.values()].slice(-80).map((x) => h('option', { value: x.name })));
@@ -57,7 +57,7 @@ export function quickAdd(existing = null, preset = {}) {
       const r = classify(merchant.value, a, state.rules);
       const hh = hist.get(normMerchant(merchant.value));
       const pick = r?.categoryId || hh?.categoryId || null;
-      if (pick && !existing) { catSel.value = pick; suggestedCat = pick; renderChips(); hint.textContent = r ? 'הוצע לפי כלל סיווג' : 'הוצע לפי הוצאות קודמות'; if (r?.needsReview) hint.textContent += ' — כדאי לוודא'; }
+      if (pick && !existing) { catSel.value = pick; suggestedCat = pick; renderChips(); hint.textContent = r ? 'הוצע לפי כלל סיווג' : 'הוצע לפי הוצאות קודמות'; if (r?.needsReview) hint.textContent += ' - כדאי לוודא'; }
       if (hh?.methodId && !existing && !methodTouched) setMethod(hh.methodId);
     };
     catSel.addEventListener('change', () => { catSel.dataset.touched = '1'; hint.textContent = ''; });
@@ -120,7 +120,7 @@ export function quickAdd(existing = null, preset = {}) {
         const sum = parts.reduce((x, s) => x + s.amount, 0);
         const tgt = sh != null && !Number.isNaN(sh) ? sh : a;
         if (parts.length < 2) { err.textContent = 'בפיצול צריך לפחות שתי קטגוריות עם סכום'; err.hidden = false; return; }
-        if (Math.abs(sum - tgt) > 0.01) { err.textContent = `סכומי הפיצול (${fmtMoney(sum, { decimals: true })}) צריכים להיות שווים ל־${fmtMoney(tgt, { decimals: true })}`; err.hidden = false; return; }
+        if (Math.abs(sum - tgt) > 0.01) { err.textContent = `סכומי הפיצול (${fmtMoney(sum, { decimals: true })}) צריכים להיות שווים ל-${fmtMoney(tgt, { decimals: true })}`; err.hidden = false; return; }
         out.splits = parts; out.categoryId = parts[0].categoryId;
       } else out.splits = null;
       out.needsReview = false; // a manual save means the user checked it
@@ -166,7 +166,7 @@ async function afterSave(saved, existing, suggestedCat, state) {
   // Already imported? Same amount within 4 days from a bank/card file → offer to drop the new entry.
   const twin = state.transactions.find((t) => t.id !== saved.id && (t.source === 'import' || t.source === 'manual+import') && Math.round(t.amount * 100) === Math.round(saved.amount * 100) && Math.abs((new Date(t.date) - new Date(saved.date)) / 86400000) <= 4 && Math.sign(KINDS[t.kind]?.bank || 0) === Math.sign(KINDS[saved.kind]?.bank || 0));
   if (twin) {
-    toast(`נשמר. ייתכן שזו "${twin.merchant || 'עסקה'}" מ־${fmtDate(twin.date)} שכבר יובאה מהקובץ.`, { action: 'זו אותה עסקה, לבטל', ms: 10000, onAction: () => store.purge('transactions', [saved.id]) });
+    toast(`נשמר. ייתכן שזו "${twin.merchant || 'עסקה'}" מ-${fmtDate(twin.date)} שכבר יובאה מהקובץ.`, { action: 'זו אותה עסקה, לבטל', ms: 10000, onAction: () => store.purge('transactions', [saved.id]) });
     return;
   }
   // Offer to link to an open commitment / scheduled payment with the same amount.

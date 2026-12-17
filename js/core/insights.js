@@ -23,10 +23,10 @@ export function computeInsights(state, today) {
   const cycles = completedCycles(state, today, 4).filter((c) => hasDataIn(state, c));
   const ncy = cycles.length;
   const perCycle = cycles.map((c) => ({ c, spent: F.spendingByCategory(state, c.key), budget: F.budgetFor(state, c.key).items }));
-  const label = (c) => `${F.fmtDate(c.start)}–${F.fmtDate(c.end)}`;
-  const period = ncy ? `${F.fmtDate(cycles[ncy - 1].start, { year: true })} – ${F.fmtDate(cycles[0].end, { year: true })} (${ncy} מחזורים)` : '';
+  const label = (c) => `${F.fmtDate(c.start)}-${F.fmtDate(c.end)}`;
+  const period = ncy ? `${F.fmtDate(cycles[ncy - 1].start, { year: true })} - ${F.fmtDate(cycles[0].end, { year: true })} (${ncy} מחזורים)` : '';
 
-  // 1–2. Budget realism per category (repeated over / under)
+  // 1-2. Budget realism per category (repeated over / under)
   if (ncy >= 2) {
     for (const cat of state.categories.filter((c) => !c.archived && c.group === 'variable')) {
       const vals = perCycle.map((p) => ({ spent: p.spent[cat.id] || 0, budget: p.budget[cat.id] || 0 }));
@@ -36,17 +36,17 @@ export function computeInsights(state, today) {
       const underN = vals.filter((v) => v.budget > 0 && v.spent < v.budget * 0.7).length;
       if (budget > 0 && overN >= Math.ceil(ncy * 0.66) && avg > budget) {
         out.push({ key: `over:${cat.id}`, domain: 'כספים', title: `${cat.name}: התקציב לא תואם את המציאות`,
-          finding: `ב־${overN} מתוך ${ncy} המחזורים האחרונים ההוצאה עברה את התקציב. ממוצע: ${F.fmtMoney(avg)} לעומת תקציב של ${F.fmtMoney(budget)}.`,
+          finding: `ב-${overN} מתוך ${ncy} המחזורים האחרונים ההוצאה עברה את התקציב. ממוצע: ${F.fmtMoney(avg)} לעומת תקציב של ${F.fmtMoney(budget)}.`,
           evidence: perCycle.map((p, i) => `${label(p.c)}: ${F.fmtMoney(vals[i].spent)}`).join(' · '), period,
           why: 'תקציב שנחרג באופן קבוע מאבד את ערכו ככלי, והתחזית לסוף החודש נעשית אופטימית מדי.',
           action: { type: 'budget', label: `לבחון תקציב ריאלי (~${F.fmtMoney(Math.ceil(avg / 10) * 10)}) או תוכנית צמצום`, categoryId: cat.id, amount: Math.ceil(avg / 10) * 10 },
           impact: -(avg - budget), confidence: conf(ncy, 2), limits: 'ממוצע פשוט. מחזורים עם עסקאות חסרות מורידים את הדיוק.' });
       } else if (budget > 0 && avg > 0 && vals.filter((v) => v.spent > 0).length >= Math.ceil(ncy / 2) && underN >= Math.ceil(ncy * 0.66) && avg < budget * 0.7 && budget - avg >= 50) {
         out.push({ key: `under:${cat.id}`, domain: 'כספים', title: `${cat.name}: נשאר כסף באופן קבוע`,
-          finding: `ב־${underN} מתוך ${ncy} מחזורים ההוצאה הייתה נמוכה ב־30% ומעלה מהתקציב. ממוצע ${F.fmtMoney(avg)} מתוך ${F.fmtMoney(budget)}.`,
+          finding: `ב-${underN} מתוך ${ncy} מחזורים ההוצאה הייתה נמוכה ב-30% ומעלה מהתקציב. ממוצע ${F.fmtMoney(avg)} מתוך ${F.fmtMoney(budget)}.`,
           evidence: perCycle.map((p, i) => `${label(p.c)}: ${F.fmtMoney(vals[i].spent)}`).join(' · '), period,
           why: 'כסף שמתוקצב ולא נוצל יכול לעבור לקרן הביטחון במקום להתפזר.',
-          action: { type: 'budget', label: `להקטין ל־${F.fmtMoney(Math.ceil(avg / 10) * 10)} ולהעביר את ההפרש לחיסכון`, categoryId: cat.id, amount: Math.ceil(avg / 10) * 10 },
+          action: { type: 'budget', label: `להקטין ל-${F.fmtMoney(Math.ceil(avg / 10) * 10)} ולהעביר את ההפרש לחיסכון`, categoryId: cat.id, amount: Math.ceil(avg / 10) * 10 },
           impact: budget - avg, confidence: conf(ncy, 2), limits: 'אם חסרים נתונים במחזורים מסוימים, ההוצאה נראית נמוכה מהאמת.' });
       }
     }
@@ -61,8 +61,8 @@ export function computeInsights(state, today) {
   for (const m of small) {
     const monthly = (m.sum / 60) * 30.4;
     out.push({ key: `small:${F.normMerchant(m.name)}`, domain: 'הרגלים', title: `קניות קטנות ב${m.name}`,
-      finding: `${m.n} עסקאות ב־60 הימים האחרונים, בממוצע ${F.fmtMoney(m.sum / m.n, { decimals: true })}. יחד: כ־${F.fmtMoney(monthly)} בחודש.`,
-      evidence: `סה״כ ${F.fmtMoney(m.sum)} ב־60 יום`, period: `${F.fmtDate(since60, { year: true })} – ${F.fmtDate(today, { year: true })}`,
+      finding: `${m.n} עסקאות ב-60 הימים האחרונים, בממוצע ${F.fmtMoney(m.sum / m.n, { decimals: true })}. יחד: כ-${F.fmtMoney(monthly)} בחודש.`,
+      evidence: `סה״כ ${F.fmtMoney(m.sum)} ב-60 יום`, period: `${F.fmtDate(since60, { year: true })} - ${F.fmtDate(today, { year: true })}`,
       why: 'הוצאות קטנות ותכופות כמעט לא מורגשות, אבל מצטברות לסכום של תשלום קבוע.',
       action: { type: 'task', label: 'לבדוק מה נקנה שם בדרך כלל, ואם אפשר לרכז את זה בקנייה שבועית', title: `לבדוק הרגלי קנייה ב${m.name}` },
       impact: monthly * 0.3, confidence: conf(Math.floor(m.n / 4), 2), limits: 'ההשפעה מניחה צמצום של כשליש. לא ידוע מה בדיוק נקנה.' });
@@ -78,8 +78,8 @@ export function computeInsights(state, today) {
     for (let d = addDays(today, -span + 1); d <= today; d = addDays(d, 1)) { const dw = dayOfWeek(d); const v = days[d] || 0; if (dw === 5 || dw === 6) { we += v; nwe++; } else { wd += v; nwd++; } }
     const a = we / Math.max(1, nwe), b = wd / Math.max(1, nwd);
     if (a > b * 1.4 && a - b > 30) out.push({ key: 'weekend', domain: 'הרגלים', title: 'סופי שבוע יקרים יותר',
-      finding: `בממוצע ${F.fmtMoney(a)} ביום שישי–שבת לעומת ${F.fmtMoney(b)} ביום חול (הוצאות משתנות).`, evidence: `${span} ימים של נתונים`, period: `${span} הימים האחרונים`,
-      why: 'זה קשר סטטיסטי, לא הוכחה לסיבה. אם זה מתאים לך — אפשר לתכנן מראש מסגרת לסוף השבוע.',
+      finding: `בממוצע ${F.fmtMoney(a)} ביום שישי-שבת לעומת ${F.fmtMoney(b)} ביום חול (הוצאות משתנות).`, evidence: `${span} ימים של נתונים`, period: `${span} הימים האחרונים`,
+      why: 'זה קשר סטטיסטי, לא הוכחה לסיבה. אם זה מתאים לך - אפשר לתכנן מראש מסגרת לסוף השבוע.',
       action: { type: 'experiment', label: 'ניסוי: מסגרת קבועה לסוף שבוע למשך 4 שבועות', title: 'ניסוי: תקציב מראש לסופי שבוע' },
       impact: (a - b) * 2 * 4.3 * 0.3, confidence: conf(Math.floor(span / 21), 2), limits: 'עסקאות אשראי נספרות לפי יום הרכישה. ימים בלי עסקאות נספרים כאפס.' });
   }
@@ -102,7 +102,7 @@ export function computeInsights(state, today) {
   if (interest.length) {
     const sum = interest.reduce((a, t) => a + t.amount, 0);
     out.push({ key: 'interest', domain: 'כספים', title: 'המינוס עולה כסף',
-      finding: `חויבו ${F.fmtMoney(sum, { decimals: true })} ריבית חובה ב־4 החודשים האחרונים (${interest.length} חיובים) — בערך ${F.fmtMoney((sum / 4) * 12)} בשנה.`,
+      finding: `חויבו ${F.fmtMoney(sum, { decimals: true })} ריבית חובה ב-4 החודשים האחרונים (${interest.length} חיובים) - בערך ${F.fmtMoney((sum / 4) * 12)} בשנה.`,
       evidence: interest.map((t) => `${F.fmtDate(t.date)}: ${F.fmtMoney(t.amount, { decimals: true })}`).join(' · '), period: '120 הימים האחרונים',
       why: 'כל שקל שיוצא מהמינוס חוסך ריבית. זה תומך במטרה "יציאה מהמינוס".',
       action: { type: 'goal', label: 'להגדיר יעד: לסיים כל חודש בלי מינוס עד תאריך שתבחר', name: 'לסיים חודש בלי מינוס', category: 'כספים' },
@@ -121,7 +121,7 @@ export function computeInsights(state, today) {
     if (rows.length >= 2 && def.length >= Math.ceil(rows.length * 0.66)) {
       const avgGap = def.reduce((a, r) => a + (r.sp - r.inc), 0) / def.length;
       out.push({ key: 'deficit', domain: 'כספים', title: 'ההוצאות גבוהות מההכנסה',
-        finding: `ב־${def.length} מתוך ${rows.length} מחזורים ההוצאות התקציביות עברו את ההכנסה, בממוצע ב־${F.fmtMoney(avgGap)}.`,
+        finding: `ב-${def.length} מתוך ${rows.length} מחזורים ההוצאות התקציביות עברו את ההכנסה, בממוצע ב-${F.fmtMoney(avgGap)}.`,
         evidence: rows.map((r) => `${label(r.c)}: הכנסה ${F.fmtMoney(r.inc)}, הוצאות ${F.fmtMoney(r.sp)}`).join(' · '), period,
         why: 'זה הפער שמחזיק את המינוס. סגירה שלו היא תנאי לשלושה חודשים רצופים עם עודף.',
         action: { type: 'goal', label: 'להגדיר יעד: שלושה מחזורים רצופים עם עודף', name: 'שלושה מחזורים רצופים עם עודף', category: 'כספים' },
@@ -138,7 +138,7 @@ export function computeInsights(state, today) {
       finding: `התקציב משאיר עודף מתוכנן של ${F.fmtMoney(ps.surplus)} בחודש, אבל לא נרשמו הפקדות לחיסכון בחודשיים האחרונים.`,
       evidence: `קרן ביטחון: ${F.fmtMoney(F.savingsBalance(state))} מתוך ${F.fmtMoney(state.settings.emergencyFundTarget)}`, period: '62 הימים האחרונים',
       why: 'עודף שלא מועבר מיד לחיסכון נוטה להיעלם בהוצאות השוטפות.',
-      action: { type: 'task', label: `הוראת קבע של ${F.fmtMoney(amt)} לחיסכון יום אחרי המשכורת`, title: `לקבוע הוראת קבע של ${amt} ₪ לחיסכון ב־6 לחודש` },
+      action: { type: 'task', label: `הוראת קבע של ${F.fmtMoney(amt)} לחיסכון יום אחרי המשכורת`, title: `לקבוע הוראת קבע של ${amt} ₪ לחיסכון ב-6 לחודש` },
       impact: amt, confidence: 'בינונית', limits: 'כדאי להתחיל רק כשהחשבון לא במינוס, או בסכום קטן יותר.' });
   }
 
@@ -158,14 +158,14 @@ export function computeInsights(state, today) {
   for (const t of postponed.slice(0, 2)) out.push({ key: `postponed:${t.id}`, domain: 'מטרות', title: `"${t.title}" נדחתה ${t.postponements.length} פעמים`,
     finding: `סיבות שנרשמו: ${[...new Set(t.postponements.map((p) => p.reason).filter(Boolean))].join(', ') || 'לא נרשמו'}.`, evidence: '', period: '',
     why: 'משימה שנדחית שוב ושוב בדרך כלל גדולה מדי או לא מוגדרת. פירוק לצעד של 15 דקות עוזר.',
-    action: { type: 'open', label: 'לפרק לתתי־משימות', href: '#/tasks?view=all' }, impact: 0, confidence: 'בינונית', limits: '' });
+    action: { type: 'open', label: 'לפרק לתתי-משימות', href: '#/tasks?view=all' }, impact: 0, confidence: 'בינונית', limits: '' });
 
   // 10. Career: salary talk approaching with thin preparation
   const career = state.career || [];
   const logN = career.filter((c) => ['achievement', 'initiative', 'feedback'].includes(c.type)).length;
   const talk = state.goals.flatMap((g) => (g.milestones || []).filter((m) => !m.done && m.date && /שכר/.test(m.title) && m.date >= today && m.date <= addDays(today, 21)));
   if (talk.length && logN < 3) out.push({ key: 'careerprep', domain: 'קריירה', title: 'שיחת השכר מתקרבת',
-    finding: `"${talk[0].title}" ב־${F.fmtDate(talk[0].date)}, וביומן ההישגים יש ${logN} רשומות.`, evidence: '', period: '',
+    finding: `"${talk[0].title}" ב-${F.fmtDate(talk[0].date)}, וביומן ההישגים יש ${logN} רשומות.`, evidence: '', period: '',
     why: 'שיחת שכר נשענת על הישגים מתועדים עם תוצאות. בלי רשימה כזו קל לשכוח את הדברים החזקים.',
     action: { type: 'open', label: 'לרשום 5 הישגים ויוזמות מהשנה', href: '#/career?tab=log' }, impact: 0, confidence: 'גבוהה', limits: '' });
 
@@ -180,7 +180,7 @@ export function computeInsights(state, today) {
     if (last.amount > prev.amount * 1.05 && last.amount - prev.amount >= 3 && last.amount < prev.amount * 2) out.push({ key: `price:${F.normMerchant(last.merchant)}:${last.amount}`, domain: 'כספים', title: `${last.merchant}: המחיר עלה`,
       finding: `החיוב האחרון ${F.fmtMoney(last.amount, { decimals: true })} לעומת ${F.fmtMoney(prev.amount, { decimals: true })} בפעם הקודמת.`, evidence: arr.slice(-4).map((t) => `${F.fmtDate(t.date)}: ${F.fmtMoney(t.amount, { decimals: true })}`).join(' · '), period: '',
       why: 'עליית מחיר במנוי היא הזדמנות טובה לבדוק אם הוא עדיין שווה, או לבקש הנחה.',
-      action: { type: 'task', label: 'לבדוק את השינוי מול הספק', title: `לבדוק עליית מחיר — ${last.merchant}` }, impact: last.amount - prev.amount, confidence: 'בינונית', limits: 'ייתכן שזה חיוב חד־פעמי או הפרש שער.' });
+      action: { type: 'task', label: 'לבדוק את השינוי מול הספק', title: `לבדוק עליית מחיר - ${last.merchant}` }, impact: last.amount - prev.amount, confidence: 'בינונית', limits: 'ייתכן שזה חיוב חד-פעמי או הפרש שער.' });
   }
 
   return out.sort((a, b) => (b.impact || 0) - (a.impact || 0));

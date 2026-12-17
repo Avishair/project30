@@ -19,10 +19,10 @@ async function decide(ins, decision, extra = {}) {
 
 function reasonThen(ins, decision, label) {
   openSheet(label, (api) => {
-    const r = input({ placeholder: 'למה? (אופציונלי — עוזר למערכת ולך בהמשך)' });
+    const r = input({ placeholder: 'למה? (אופציונלי - עוזר למערכת ולך בהמשך)' });
     const until = decision === 'snooze' ? input({ type: 'date', value: addDays(today(), 14) }) : null;
     return h('form', { onsubmit: async (e) => { e.preventDefault(); await decide(ins, decision, { reason: r.value.trim(), until: until?.value || null }); api.close(); toast('נשמר'); } },
-      until ? field('להציג שוב ב־', until) : null, field('סיבה', r), h('button', { class: 'btn block', type: 'submit' }, 'שמירה'));
+      until ? field('להציג שוב ב-', until) : null, field('סיבה', r), h('button', { class: 'btn block', type: 'submit' }, 'שמירה'));
   });
 }
 
@@ -54,8 +54,8 @@ export function renderSuggestions() {
     h('details', { class: 'more' }, h('summary', null, 'על מה זה מבוסס'),
       ins.evidence ? h('div', { class: 'small' }, ins.evidence) : null, ins.period ? h('div', { class: 'tiny muted mt' }, `תקופה: ${ins.period}`) : null,
       ins.limits ? h('div', { class: 'tiny muted' }, `מגבלות: ${ins.limits}`) : null),
-    h('div', { class: 'notice blue small mt' }, h('strong', null, 'פעולה אפשרית: '), ins.action?.label || '—',
-      ins.impact ? h('div', { class: 'tiny', style: { marginTop: '4px' } }, `השפעה משוערת: ${ins.impact > 0 ? 'כ־' + fmtMoney(ins.impact) + ' בחודש' : fmtMoney(ins.impact) + ' בחודש (התאמה לתקציב)'}`) : null),
+    h('div', { class: 'notice blue small mt' }, h('strong', null, 'פעולה אפשרית: '), ins.action?.label || '-',
+      ins.impact ? h('div', { class: 'tiny', style: { marginTop: '4px' } }, `השפעה משוערת: ${ins.impact > 0 ? 'כ-' + fmtMoney(ins.impact) + ' בחודש' : fmtMoney(ins.impact) + ' בחודש (התאמה לתקציב)'}`) : null),
     h('div', { class: 'btn-row mt' },
       h('button', { class: 'btn small', onclick: () => act(ins) }, ins.action?.type === 'budget' ? 'לפתוח את התקציב' : ins.action?.type === 'goal' ? 'להפוך למטרה' : ins.action?.type === 'open' ? 'לטפל' : ins.action?.type === 'experiment' ? 'להפוך לניסוי' : 'להפוך למשימה'),
       h('button', { class: 'btn small secondary', onclick: async () => { await decide(ins, 'accepted'); toast('סומן כמקובל, בלי פעולה נוספת'); } }, 'מקובל'),
@@ -64,7 +64,7 @@ export function renderSuggestions() {
       h('button', { class: 'btn small ghost', onclick: () => reasonThen(ins, 'irrelevant', 'לא רלוונטית') }, 'לא רלוונטי')));
   const hist = decisions.slice().sort((a, b) => b.at - a.at);
   return h('div', null,
-    topbar('המלצות', { sub: 'מה המערכת למדה ממך — ההחלטה שלך' }),
+    topbar('המלצות', { sub: 'מה המערכת למדה ממך - ההחלטה שלך' }),
     tabs('suggest'),
     h('div', { class: 'mb' }, seg([['now', `פתוחות (${list.length})`], ['hist', `היסטוריית החלטות (${hist.length})`]], showHistory ? 'hist' : 'now', (v) => { showHistory = v === 'hist'; location.hash = '#/suggest?h=' + (showHistory ? 1 : 0); })),
     showHistory

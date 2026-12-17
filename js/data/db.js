@@ -1,7 +1,7 @@
 // Thin IndexedDB wrapper. Stores:
-//   records   — encrypted records { key, collection, id, iv, ct, rev, dirty, deleted, updatedAt }
-//   meta      — small key/value items (vault, session, sync cursor, device key)
-//   snapshots — encrypted local restore points
+//   records   - encrypted records { key, collection, id, iv, ct, rev, dirty, deleted, updatedAt }
+//   meta      - small key/value items (vault, session, sync cursor, device key)
+//   snapshots - encrypted local restore points
 
 const DB_NAME = 'project30';
 const DB_VERSION = 1;
