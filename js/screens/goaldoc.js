@@ -6,15 +6,14 @@ import { saveFile } from '../data/backup.js';
 import { h, topbar, field, input, seg, openSheet, toast, empty, icon, fmtInstant, relTime, confirmDialog, checkbox } from '../ui.js';
 import { S, today } from './common.js';
 import { uid } from '../core/model.js';
+import { tabs } from './tasks.js';
 
 const STATUS = { draft: 'טיוטה', ready: 'מוכן לאיחוד', archived: 'בארכיון' };
 const MAX_VERSIONS = 20;
 const words = (t) => (String(t || '').trim().match(/\S+/g) || []).length;
 const docs = (type) => store.all('docs').filter((d) => d.type === type);
 
-export function goalsTabs(active) {
-  return h('div', { class: 'mb' }, seg([['goals', 'מטרות'], ['doc', 'מסמך המטרות']], active, (v) => { location.hash = v === 'doc' ? '#/goals/doc' : '#/goals'; }));
-}
+export function goalsTabs(active) { return tabs(active); }
 
 // ---------- Hub ----------
 export function renderGoalDoc(params) {

@@ -5,7 +5,7 @@ import { addDays, todayISO } from './dates.js';
 
 export const SCHEMA_VERSION = 1;
 
-export const COLLECTIONS = ['settings', 'methods', 'categories', 'budgets', 'transactions', 'recurring', 'commitments', 'anchors', 'marks', 'goals', 'rules', 'log', 'docs'];
+export const COLLECTIONS = ['settings', 'methods', 'categories', 'budgets', 'transactions', 'recurring', 'commitments', 'anchors', 'marks', 'goals', 'rules', 'log', 'docs', 'tasks', 'career', 'decisions'];
 
 export const HOME_WIDGETS = {
   attention: 'דורש תשומת לב',
@@ -18,7 +18,8 @@ export const HOME_WIDGETS = {
   fund: 'קרן ביטחון',
   salaryTarget: 'יעד השכר',
   milestones: 'אבני דרך קרובות',
-  insight: 'תובנה',
+  tasks: 'משימות קרובות',
+  insight: 'המלצה / תובנה',
 };
 
 export const NAV_SECTIONS = {

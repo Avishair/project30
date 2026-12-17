@@ -1,27 +1,51 @@
 name: Deploy PROJECT 30
 
+# Publishing happens only when main changes, which is only through an approved merge.
+# Pull requests run the tests and checks below, but never publish.
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  test:
     runs-on: ubuntu-latest
+    steps:
+      # Third-party actions are pinned to exact commits, so a change upstream cannot alter the build.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Unit and security tests (synthetic data only)
+        run: |
+          set -euo pipefail
+          ln -s . app   # tests expect the app in ./app
+          node tests/finance.test.mjs
+          node tests/crypto.test.mjs
+          node tests/insights.test.mjs
+          node tests/security.test.mjs
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Copy only the allowlisted files
         run: |
@@ -33,19 +57,19 @@ jobs:
             mkdir -p "_site/$(dirname "$f")"
             cp "$f" "_site/$f"
           done < publish-allowlist.txt
-          if find _site -type f | grep -Ei 'seed|private|opening-data|\.csv$|\.xlsx?$|\.sql$|backup-.*\.json$'; then
+          if find _site -type f | grep -Ei 'seed|private|opening-data|\.csv$|\.xlsx?$|\.sql$|backup-.*\.json$|\.zip$'; then
             echo "Refusing to publish personal-looking files"; exit 1
           fi
-          if grep -E 'sb_secret_|service_role|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]*cm9sZSI6InNlcnZpY2Vfcm9sZS' _site/config.js; then
-            echo "A secret key was found in config.js — never publish it"; exit 1
+          if grep -rE 'sb_secret_[A-Za-z0-9]|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]*cm9sZSI6InNlcnZpY2Vfcm9sZS' _site; then
+            echo "A secret key was found — never publish it"; exit 1
           fi
           echo "Publishing $(find _site -type f | wc -l) files"
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: _site
 
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

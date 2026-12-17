@@ -75,10 +75,24 @@ export function weekOf(iso, weekStart = 0) {
 
 // ---------- Budget ----------
 // Returns how a transaction is distributed over budget cycles.
-export function budgetSlices(tx, startDay = 5) {
+export function budgetSlices(tx, startDay = 5, settled = 0) {
   const k = KINDS[tx.kind];
-  if (!k || k.budget === 0 || !tx.categoryId) return [];
+  if (!k || k.budget === 0) return [];
   const sign = k.budget;
+  // A reimbursement that repays the other person's part of a shared expense is not a spending cut:
+  // the expense was already booked at the personal part only.
+  if (settled > 0) {
+    const rest = r2(tx.amount - settled);
+    if (rest <= 0 || !tx.categoryId) return [];
+    return [{ cycleKey: cycleOf(tx.date, startDay).key, date: tx.date, categoryId: tx.categoryId, amount: r2(sign * rest) }];
+  }
+  // Split transactions: each part goes to its own category (amounts are the personal parts).
+  if (Array.isArray(tx.splits) && tx.splits.length) {
+    const d = tx.installmentNo ? (tx.chargeDate || tx.date) : tx.date;
+    const ck = cycleOf(d, startDay).key;
+    return tx.splits.filter((s) => s.categoryId && Number(s.amount)).map((s) => ({ cycleKey: ck, date: d, categoryId: s.categoryId, amount: r2(sign * Number(s.amount)) }));
+  }
+  if (!tx.categoryId) return [];
   const amt = personalAmount(tx);
   const n = Math.max(1, Number(tx.installments) || 1);
   // Imported installment rows already represent one installment: book by charge date.
@@ -112,11 +126,46 @@ export function budgetFor(state, cycleKey) {
   return { items: defaultBudgetItems(state), rollover: {}, saved: false };
 }
 
+// ---------- Shared expenses: what others still owe ----------
+// An expense recorded with a personal part smaller than the amount creates an expected
+// repayment. Reimbursements settle those first (an explicit settlesId wins; otherwise the
+// same category, then oldest first, up to 120 days back). Only the excess reduces spending.
+const _plan = new WeakMap();
+export function reimbursementPlan(state) {
+  const txs = state.transactions || [];
+  if (_plan.has(txs)) return _plan.get(txs);
+  const recs = txs.filter((t) => t.kind === 'expense' && !t.trashedAt && t.personalShare != null && t.personalShare !== '' && Number(t.personalShare) < t.amount)
+    .map((t) => ({ id: t.id, date: t.date, merchant: t.merchant, categoryId: t.categoryId || null, expected: r2(t.amount - Number(t.personalShare)), received: 0 }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const settled = {};
+  const reimb = txs.filter((t) => t.kind === 'reimbursement' && !t.trashedAt).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  for (const t of reimb) {
+    let left = t.amount;
+    const since = addDays(t.date, -120);
+    const targets = t.settlesId ? recs.filter((r) => r.id === t.settlesId)
+      : recs.filter((r) => r.date <= t.date && r.date >= since).sort((a, b) => (a.categoryId === t.categoryId ? 0 : 1) - (b.categoryId === t.categoryId ? 0 : 1));
+    for (const r of targets) {
+      const take = r2(Math.min(left, r.expected - r.received));
+      if (take <= 0) continue;
+      r.received = r2(r.received + take); left = r2(left - take);
+      if (left <= 0) break;
+    }
+    if (left < t.amount) settled[t.id] = r2(t.amount - left);
+  }
+  const plan = { settled, receivables: recs };
+  _plan.set(txs, plan);
+  return plan;
+}
+export function openReceivables(state) {
+  return reimbursementPlan(state).receivables.map((r) => ({ ...r, open: r2(r.expected - r.received) })).filter((r) => r.open > 0.009);
+}
+
 export function spendingByCategory(state, cycleKey, { from, to } = {}) {
   const sd = state.settings.cycleStartDay;
   const map = {};
+  const { settled } = reimbursementPlan(state);
   for (const tx of state.transactions || []) {
-    for (const s of budgetSlices(tx, sd)) {
+    for (const s of budgetSlices(tx, sd, settled[tx.id] || 0)) {
       if (s.cycleKey !== cycleKey) continue;
       if (from && s.date < from) continue;
       if (to && s.date > to) continue;
@@ -159,7 +208,7 @@ export function budgetSummary(state, today) {
   let uncategorised = 0;
   for (const tx of state.transactions || []) {
     const k = KINDS[tx.kind];
-    if (k && k.budget === 1 && !tx.categoryId && cycleOf(tx.date, sd).key === cyc.key) uncategorised += personalAmount(tx);
+    if (k && k.budget === 1 && !tx.categoryId && !(tx.splits && tx.splits.length) && cycleOf(tx.date, sd).key === cyc.key) uncategorised += personalAmount(tx);
   }
   const sum = (f) => r2(rows.reduce((a, r) => a + f(r), 0));
   const totalPlanned = sum((r) => r.planned);
@@ -260,9 +309,59 @@ export function occurrences(rec, from, to) {
   return out;
 }
 
-function occurrenceDone(state, key) {
+// An occurrence of a fixed charge or income is done when it was marked, linked, or when a
+// recorded transaction clearly is that payment: same direction through the bank, the same
+// amount (±15% for estimated amounts and salary), within 7 days, and the same category or a
+// similar name. Each transaction closes one occurrence at most.
+function wordsOf(s) { return String(s || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2); }
+export function similarNames(a, b) {
+  const A = wordsOf(a), B = wordsOf(b);
+  return A.some((x) => B.some((y) => x === y || (x.length >= 3 && y.includes(x)) || (y.length >= 3 && x.includes(y))));
+}
+const _occ = new WeakMap();
+function implicitMatches(state, rec) {
+  const txs = state.transactions || [];
+  let byRec = _occ.get(txs);
+  if (!byRec) { byRec = new Map(); _occ.set(txs, byRec); }
+  if (byRec.has(rec.id)) return byRec.get(rec.id);
+  const sign = rec.kind === 'income' ? 1 : -1;
+  const amt = Number(rec.amount) || 0;
+  const tol = rec.estimated || rec.isSalary ? amt * 0.15 : 0.5;
+  const linkedCats = new Set((state.categories || []).filter((c) => c.linkedRecurringId === rec.id).map((c) => c.id));
+  const cands = [];
+  for (const t of txs) {
+    if (t.trashedAt || t.linkKey) continue;
+    const e = bankEffect(t, state);
+    if (!e || Math.sign(e.amount) !== sign) continue;
+    if (Math.abs(t.amount - amt) > tol) continue;
+    const sameCat = t.categoryId && (t.categoryId === rec.categoryId || linkedCats.has(t.categoryId));
+    const salary = rec.isSalary && t.kind === 'income';
+    if (!sameCat && !salary && !similarNames(t.merchant, rec.name)) continue;
+    cands.push({ t, date: e.date });
+  }
+  const done = new Set();
+  if (cands.length) {
+    const dates = cands.map((c) => c.date).sort();
+    const occ = occurrences(rec, addDays(dates[0], -7), addDays(dates[dates.length - 1], 7));
+    const used = new Set();
+    for (const d of occ) {
+      let best = null;
+      for (const c of cands) {
+        if (used.has(c.t.id)) continue;
+        const dd = Math.abs(diffDays(d, c.date));
+        if (dd > 7) continue;
+        if (!best || dd < best.dd) best = { c, dd };
+      }
+      if (best) { used.add(best.c.t.id); done.add(occurrenceKey(rec, d)); }
+    }
+  }
+  byRec.set(rec.id, done);
+  return done;
+}
+function occurrenceDone(state, key, rec = null) {
   if ((state.marks || {})[key]) return true;
-  return (state.transactions || []).some((t) => t.linkKey === key);
+  if ((state.transactions || []).some((t) => t.linkKey === key)) return true;
+  return rec ? implicitMatches(state, rec).has(key) : false;
 }
 
 export function recurringTouchesBank(rec, state) {
@@ -276,7 +375,7 @@ export function nextSalary(state, today) {
   for (const r of state.recurring || []) {
     if (!r.active || r.kind !== 'income' || !r.isSalary) continue;
     for (const d of occurrences(r, today, addDays(today, 70))) {
-      if (occurrenceDone(state, occurrenceKey(r, d))) continue;
+      if (occurrenceDone(state, occurrenceKey(r, d), r)) continue;
       if (!best || d < best.date) best = { date: d, amount: Number(r.amount), rec: r };
       break;
     }
@@ -336,7 +435,7 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
     const sign = r.kind === 'income' ? 1 : -1;
     for (const d of occurrences(r, anchorDate, horizon)) {
       const key = occurrenceKey(r, d);
-      if (occurrenceDone(state, key)) continue;
+      if (occurrenceDone(state, key, r)) continue;
       const date = d < today ? today : d;
       events.push({ date, amount: r2(sign * Number(r.amount)), label: r.name, source: 'recurring', id: key, kind: 'known',
         note: d < today ? 'מועד עבר, טרם סומן' : (r.estimated ? 'סכום משוער' : '') });
@@ -394,15 +493,18 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
       const from = maxISO(cyc.start, today);
       const to = cyc.end < horizon ? cyc.end : horizon;
       const daysLeft = diffDays(from, cyc.end) + 1;
-      const perDayNow = (remainingNow * factor) / daysLeft;
-      const perDayCard = (remainingCard * factor) / daysLeft;
-      for (let d = from; d <= to; d = addDays(d, 1)) {
-        if (perDayNow > 0) events.push({ date: d, amount: r2(-perDayNow), label: 'אומדן צריכה לפי התקציב', source: 'estimate', kind: 'estimate', note: '' });
-        if (perDayCard > 0) { const cd = nextChargeDate(d, chargeDay); if (cd <= horizon) cardEst[cd] = (cardEst[cd] || 0) + perDayCard; }
+      // Spread in whole agorot so the days add up exactly to the remaining budget.
+      const spread = (total) => { const c = Math.round(total * 100); const base = Math.floor(c / daysLeft); const extra = c - base * daysLeft; return (j) => base + (j < extra ? 1 : 0); };
+      const nowAt = spread(remainingNow * factor), cardAt = spread(remainingCard * factor);
+      let j = 0;
+      for (let d = from; d <= to; d = addDays(d, 1), j++) {
+        const n = nowAt(j), c = cardAt(j);
+        if (n > 0) events.push({ date: d, amount: -n / 100, label: 'אומדן צריכה לפי התקציב', source: 'estimate', kind: 'estimate', note: '' });
+        if (c > 0) { const cd = nextChargeDate(d, chargeDay); if (cd <= horizon) cardEst[cd] = (cardEst[cd] || 0) + c; }
       }
       cyc = cycleByKey(shiftCycleKey(cyc.key, 1), sd);
     }
-    for (const [d, a] of Object.entries(cardEst)) events.push({ date: d, amount: r2(-a), label: 'אומדן הוצאות באשראי (ביום חיוב הכרטיס)', source: 'estimate', kind: 'estimate', note: '' });
+    for (const [d, a] of Object.entries(cardEst)) events.push({ date: d, amount: -a / 100, label: 'אומדן הוצאות באשראי (ביום חיוב הכרטיס)', source: 'estimate', kind: 'estimate', note: '' });
   }
 
   events.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount));

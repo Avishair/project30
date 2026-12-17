@@ -289,3 +289,7 @@ details.more > summary::-webkit-details-marker { display: none; }
 @media (max-width: 959px) {
   body:has(textarea:focus, input:not([type=checkbox]):not([type=file]):focus, select:focus) .tabbar { opacity: 0; pointer-events: none; transform: translateX(-50%) translateY(20px); transition: opacity .15s, transform .15s; }
 }
+
+/* Auto-lock: hide content while the app is in the background or locking. */
+body.privacy-cover #app > * { visibility: hidden; }
+body.privacy-cover #app { background: var(--bg, #F4F5F7); min-height: 100vh; }

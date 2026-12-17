@@ -7,7 +7,8 @@ import { h, append, topbar, field, input, amountInput, select, seg, checkbox, op
 import { S, today, catOptions, navList } from './common.js';
 import { HOME_WIDGETS, demoData, genericStarter, uid, defaultSettings } from '../core/model.js';
 import { METHOD_TYPES, KINDS } from '../core/finance.js';
-import { lockNow, connectCloud, APP_VERSION } from '../app.js';
+import { lockNow, connectCloud, APP_VERSION, lockPolicy, setLockPolicy } from '../app.js';
+import { allItems } from './tasks.js';
 
 export function renderMore() {
   const st = sync.getStatus();
@@ -23,7 +24,7 @@ export function renderMore() {
       ['#/feedback', 'משוב ותקלות', 'לרשום ולייצא כדי להעביר לפיתוח'],
     ]),
     h('div', { class: 'section-title' }, 'בשלבים הבאים'),
-    h('div', { class: 'card glass small muted' }, 'קריירה · רילוקיישן · הרגלים · ניסויים · ביקורת שבועית וחודשית · מסמך ההתחייבות · תובנות · סימולטור הכנסה. המודולים האלה ייבנו בשלבים 3–4, והנתונים הקיימים יישמרו.'),
+    h('div', { class: 'card glass small muted' }, 'רילוקיישן · הרגלים · ניסויים · ביקורת שבועית וחודשית · מסמך ההתחייבות · תובנות · סימולטור הכנסה. המודולים האלה ייבנו בעדכונים הבאים, והנתונים הקיימים יישמרו.'),
     h('p', { class: 'tiny muted center mt' }, `PROJECT 30 · גרסה ${APP_VERSION}`));
 }
 
@@ -105,8 +106,7 @@ export function renderPriorities() {
   const ins = [0, 1, 2].map((i) => input({ value: (s.priorities || [])[i] || '', placeholder: `עדיפות ${i + 1}` }));
   const suggest = () => {
     const st = S(); const t = today();
-    const list = [];
-    for (const g of st.goals) if (g.status === 'active') for (const m of g.milestones || []) if (!m.done) list.push({ title: m.title, date: m.date || '9999', pr: g.priority || 99 });
+    const list = allItems().filter((it) => !it.done && !it.cancelled && (it.kind === 'task' || it.goal?.status === 'active')).map((it) => ({ title: it.title, date: it.date || '9999', pr: it.kind === 'task' ? it.priority : (it.goal?.priority || 99) }));
     list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.pr - b.pr));
     list.slice(0, 3).forEach((x, i) => { ins[i].value = x.title; });
     if (!list.length) toast('אין אבני דרך פתוחות להצעה');
@@ -289,20 +289,39 @@ export function renderSecurity() {
         h('li', null, 'כל רשומה מוצפנת במכשיר ב-AES-256-GCM לפני שמירה ולפני סנכרון. השרת מקבל רק טקסט מוצפן.'),
         h('li', null, 'מפתח ההצפנה נגזר מהביטוי הסודי שלך (PBKDF2-SHA256, ‏600,000 סבבים). הביטוי לא נשמר ולא נשלח.'),
         h('li', null, 'בענן נשמר רק המפתח "עטוף" (מוצפן), והוא חסר תועלת בלי הביטוי או מפתח השחזור.'),
-        h('li', null, 'כל רשומה קשורה לזהות שלה, כך ששינוי או החלפה של נתונים בשרת יתגלו ויידחו.'),
+        h('li', null, 'כל רשומה קשורה לזהות שלה, כך ששינוי של רשומה בשרת או העברתה לרשומה אחרת יתגלו ויידחו.'),
         h('li', null, 'במסד הנתונים, Row Level Security מאפשר לכל משתמש לגשת רק לשורות שלו. גישה ללא התחברות חסומה.'),
         h('li', null, 'אין אנליטיקה, אין פרסומות, אין סקריפטים חיצוניים, ואין חיבור לבנק.'))),
     h('section', { class: 'card glass' }, h('h2', null, 'מגבלות — חשוב להבין'),
       h('ul', { class: 'small', style: { margin: 0, paddingInlineStart: '18px', lineHeight: 1.7 } },
-        h('li', null, 'אם בחרת "לזכור במכשיר", מי שמחזיק את המכשיר פתוח יכול לראות את הנתונים. "נעילה עכשיו" מוחקת את המפתח השמור.'),
+        h('li', null, 'בלי נעילה אוטומטית, מי שמחזיק את המכשיר פתוח יכול לראות את הנתונים.'),
+        h('li', null, 'שרת שנפרץ יכול להחזיר גרסה ישנה של רשומה, וזה עדיין לא מזוהה. התיקון מתוכנן.'),
+        h('li', null, 'המסתיר שמופיע כשעוברים לאפליקציה אחרת הוא ניסיון בלבד. ייתכן שהאייפון יצלם את המסך לפניו.'),
         h('li', null, 'ההצפנה לא מגינה אם קוד האפליקציה עצמו ישונה לרעה (למשל אם חשבון ה-GitHub ייפרץ). לכן חשוב אימות דו־שלבי ב-GitHub.'),
         h('li', null, 'אובדן הביטוי הסודי וגם מפתח השחזור = אובדן גישה לנתונים. אין דלת אחורית.'),
         h('li', null, 'אין דבר כזה אבטחה מוחלטת. המערכת בנויה כדי שדליפה מהשרת לא תחשוף את המידע שלך.'))),
+    lockSection(),
     h('section', { class: 'card glass' }, h('h2', null, 'פעולות'),
       h('div', { class: 'stack' },
         h('button', { class: 'btn block', onclick: () => lockNow() }, 'נעילה עכשיו'),
         h('button', { class: 'btn secondary block', onclick: () => changePassphraseSheet() }, 'שינוי הביטוי הסודי'),
         h('button', { class: 'btn secondary block', onclick: () => newRecoverySheet() }, 'הפקת מפתח שחזור חדש'))));
+}
+
+function lockSection() {
+  const box = h('section', { class: 'card glass' }, h('h2', null, 'נעילה אוטומטית'));
+  lockPolicy().then((p) => {
+    const sel = select([['1', 'אחרי דקה'], ['5', 'אחרי 5 דקות (מומלץ)'], ['15', 'אחרי 15 דקות'], ['0', 'בלי נעילה (המפתח נשמר במכשיר)']], String(p.idleMin));
+    sel.addEventListener('change', async () => {
+      const v = +sel.value;
+      if (v === 0 && !(await confirmDialog({ title: 'בלי נעילה אוטומטית', text: 'מפתח ההצפנה יישמר במכשיר, והאפליקציה תיפתח בלי ביטוי סודי. מי שמחזיק את המכשיר פתוח יוכל לראות הכול.', confirm: 'הבנתי, בלי נעילה', danger: true }))) { sel.value = String(p.idleMin); return; }
+      await setLockPolicy(v); p = { idleMin: v };
+      toast(v ? 'נשמר. הנעילה תופעל אחרי חוסר שימוש.' : 'נשמר. האפליקציה לא תינעל אוטומטית.');
+    });
+    box.append(field('מתי לנעול', sel, 'נעילה מוחקת את המפתח מהזיכרון. הפתיחה דורשת את הביטוי הסודי. מעבר קצר לאפליקציה אחרת לא נועל.'),
+      h('p', { class: 'tiny muted' }, 'כדי להקליד פחות: אפשר לשמור את הביטוי הסודי במנהל הסיסמאות של האייפון, ואז למלא אותו עם Face ID. זו בחירה שלך: הביטוי יישמר אצל Apple, מוצפן.'));
+  });
+  return box;
 }
 
 function changePassphraseSheet() {
@@ -392,7 +411,7 @@ export function renderBackup() {
 function storeKey() { return store.currentKey(); }
 
 // ---------- Trash ----------
-const COLL_HE = { docs: 'מסמך / מחשבה', transactions: 'עסקה', categories: 'קטגוריה', goals: 'מטרה', commitments: 'התחייבות', recurring: 'חיוב קבוע', rules: 'כלל', methods: 'אמצעי תשלום', anchors: 'יתרה' };
+const COLL_HE = { tasks: 'משימה', career: 'קריירה', docs: 'מסמך / מחשבה', transactions: 'עסקה', categories: 'קטגוריה', goals: 'מטרה', commitments: 'התחייבות', recurring: 'חיוב קבוע', rules: 'כלל', methods: 'אמצעי תשלום', anchors: 'יתרה' };
 export function renderTrash() {
   const items = store.trashed();
   return h('div', null, topbar('סל מחזור', { back: '#/more', actions: items.length ? [h('button', { class: 'btn small secondary', onclick: async () => {

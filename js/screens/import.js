@@ -1,7 +1,7 @@
 // Import from bank / credit card files — parsed locally in the browser.
 import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
-import { fileToRows, parseDelimited, detectHeader, detectSource, buildCandidates } from '../core/importer.js';
+import { fileToRows, parseDelimited, detectHeader, detectSource, buildCandidates, mergeImported, unmergeImported } from '../core/importer.js';
 import { isoOfInstant } from '../core/dates.js';
 import { h, append, topbar, field, select, seg, toast, fmtMoney, fmtDate, money, confirmDialog } from '../ui.js';
 import { S, catOptions, methodOptions } from './common.js';
@@ -74,7 +74,21 @@ export function renderImport() {
     const catOpts = catOptions(st);
     const kindOpts = Object.entries(F.KINDS).map(([k, v]) => [k, v.label]);
     const list = h('div', { class: 'card glass list', style: { padding: 0 } }, candidates.slice(0, 500).map((c) => {
-      const inc = h('input', { type: 'checkbox', checked: c.include, 'aria-label': 'לייבא', style: { width: '20px', height: '20px' }, onchange: (e) => { c.include = e.target.checked; } });
+      const inc = h('input', { type: 'checkbox', checked: c.include, 'aria-label': 'לייבא', style: { width: '20px', height: '20px' }, onchange: (e) => { c.include = e.target.checked; if (!c.include) c.action = 'skip'; else if (c.action === 'skip') c.action = 'new'; } });
+      const manualTx = (id) => st.transactions.find((t) => t.id === id);
+      let matchCtl = null;
+      if (c.match) {
+        const m = c.match.ids.map(manualTx).filter(Boolean);
+        const opts = [['new', 'ייבוא כעסקה חדשה'], ...m.map((t) => ['merge:' + t.id, `מיזוג עם הזנה ידנית: ${t.merchant || '—'} · ${fmtDate(t.date)}`]), ['skip', 'דילוג על השורה']];
+        const ms = select(opts, c.action === 'merge' ? 'merge:' + c.match.id : c.action, { style: { minHeight: '38px', padding: '6px 10px', fontSize: '14px' } });
+        ms.addEventListener('change', () => {
+          const v = ms.value;
+          if (v.startsWith('merge:')) { c.action = 'merge'; c.match = { ...c.match, id: v.slice(6) }; c.include = true; }
+          else { c.action = v; c.include = v !== 'skip'; }
+          inc.checked = c.include;
+        });
+        matchCtl = h('div', { style: { gridColumn: '1 / -1' } }, h('div', { class: 'tiny muted', style: { margin: '6px 0 4px' } }, c.match.confidence === 'high' ? 'נראה שהעסקה הזו כבר הוזנה ידנית. ברירת המחדל: מיזוג, בלי לספור פעמיים.' : 'ייתכן שהעסקה הזו כבר הוזנה ידנית. כדאי לבחור.'), ms);
+      }
       const cs = select(catOpts, c.tx.categoryId, { style: { minHeight: '38px', padding: '6px 10px', fontSize: '14px' } });
       cs.addEventListener('change', () => { c.tx.categoryId = cs.value || null; c.tx.needsReview = false; });
       const ks = select(kindOpts, c.tx.kind, { style: { minHeight: '38px', padding: '6px 10px', fontSize: '14px' } });
@@ -83,14 +97,15 @@ export function renderImport() {
         h('div', { class: 'grow' }, h('div', { class: 'title ellipsis' }, c.tx.merchant || '—'),
           h('div', { class: 'meta' }, fmtDate(c.tx.date, { year: true }), c.tx.installmentNo ? ` · תשלום ${c.tx.installmentNo}/${c.tx.installments}` : '', c.tx.bankIncluded ? ' · כלול ביתרה שהוזנה' : '',
             c.duplicateOf ? h('span', { class: 'pill red', style: { marginInlineStart: '6px' } }, 'כפילות אפשרית') : null,
-            c.tx.needsReview ? h('span', { class: 'pill amber', style: { marginInlineStart: '6px' } }, 'לבדיקה') : null),
-          h('div', { class: 'grid2', style: { marginTop: '8px', gap: '8px' } }, ks, cs)),
+            c.match ? h('span', { class: 'pill blue', style: { marginInlineStart: '6px' } }, c.match.confidence === 'high' ? 'תואם להזנה ידנית' : 'אולי הוזנה ידנית') : null,
+            c.tx.needsReview && c.action !== 'merge' ? h('span', { class: 'pill amber', style: { marginInlineStart: '6px' } }, 'לבדיקה') : null),
+          h('div', { class: 'grid2', style: { marginTop: '8px', gap: '8px' } }, ks, cs, matchCtl)),
         h('div', { class: 'end' }, money(c.tx.amount, { decimals: true })));
     }));
     stage.replaceChildren(
       h('section', { class: 'card glass' }, h('h2', null, 'סיכום לפני ייבוא'),
         h('div', { class: 'stack small' },
-          line('עסקאות שנמצאו', stats.found), line('חדשות', stats.fresh), line('כפילויות אפשריות (לא ייובאו כברירת מחדל)', stats.duplicates),
+          line('עסקאות שנמצאו', stats.found), line('חדשות', stats.fresh), stats.merged ? line('ימוזגו עם הזנות ידניות', stats.merged) : null, line('כפילויות אפשריות (לא ייובאו כברירת מחדל)', stats.duplicates),
           line('דורשות בדיקה', stats.review), line('יציאות (חדשות)', fmtMoney(stats.totalOut, { decimals: true })), line('כניסות (חדשות)', fmtMoney(stats.totalIn, { decimals: true })),
           line('טווח תאריכים', stats.from ? `${fmtDate(stats.from, { year: true })} – ${fmtDate(stats.to, { year: true })}` : '—'),
           line('שגיאות בפענוח', errors.length)),
@@ -105,16 +120,24 @@ export function renderImport() {
   function line(l, v) { return h('div', { class: 'between' }, h('span', { class: 'muted' }, l), h('span', null, String(v))); }
 
   async function commit() {
-    const chosen = preview.candidates.filter((c) => c.include);
+    const chosen = preview.candidates.filter((c) => c.include && c.action !== 'skip');
     if (!chosen.length) return toast('לא נבחרו עסקאות');
     await store.makeSnapshot('לפני ייבוא');
     const batch = uid('imp');
     const now = Date.now();
-    const items = chosen.map((c) => ({ ...c.tx, id: uid('t'), importBatch: batch, createdAt: now }));
-    await store.putMany('transactions', items, { logText: `יובאו ${items.length} עסקאות (${batch})` });
+    const fresh = chosen.filter((c) => c.action !== 'merge');
+    const items = fresh.map((c) => ({ ...c.tx, id: uid('t'), importBatch: batch, createdAt: now }));
+    const merged = [];
+    for (const c of chosen.filter((x) => x.action === 'merge')) {
+      const m = store.all('transactions').find((t) => t.id === c.match.id);
+      if (m && !m.importMerge) merged.push(mergeImported(m, c.tx, batch, now));
+      else items.push({ ...c.tx, id: uid('t'), importBatch: batch, createdAt: now });
+    }
+    const all = [...items, ...merged];
+    await store.putMany('transactions', all, { logText: `יובאו ${items.length} עסקאות${merged.length ? `, ${merged.length} מוזגו עם הזנות ידניות` : ''} (${batch})` });
     const imports = store.settings().imports || [];
-    await store.put('settings', { ...store.settings(), imports: [{ id: batch, at: now, count: items.length, from: preview.stats.from, to: preview.stats.to }, ...imports].slice(0, 20) });
-    toast(`יובאו ${items.length} עסקאות`, { action: 'ביטול ייבוא', ms: 10000, onAction: () => undoImport(batch) });
+    await store.put('settings', { ...store.settings(), imports: [{ id: batch, at: now, count: items.length, merged: merged.length, from: preview.stats.from, to: preview.stats.to }, ...imports].slice(0, 20) });
+    toast(`יובאו ${items.length} עסקאות${merged.length ? ` · ${merged.length} מוזגו` : ''}`, { action: 'ביטול ייבוא', ms: 10000, onAction: () => undoImport(batch) });
     location.hash = '#/fin/tx?filter=review';
   }
 
@@ -136,8 +159,9 @@ export function renderImport() {
 
 export async function undoImport(batch) {
   const items = store.all('transactions').filter((t) => t.importBatch === batch);
+  const merged = store.all('transactions').filter((t) => t.importMerge?.batch === batch);
   const now = Date.now();
-  await store.putMany('transactions', items.map((t) => ({ ...t, trashedAt: now })), { logText: `בוטל ייבוא ${batch}` });
+  await store.putMany('transactions', [...items.map((t) => ({ ...t, trashedAt: now })), ...merged.map(unmergeImported)], { logText: `בוטל ייבוא ${batch}` });
   const s = store.settings();
   await store.put('settings', { ...s, imports: (s.imports || []).filter((i) => i.id !== batch) });
   toast(`${items.length} עסקאות הוסרו (נמצאות בסל)`);

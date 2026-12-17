@@ -1,0 +1,413 @@
+// Run: node tests/finance.test.mjs   — uses only synthetic data.
+import assert from 'node:assert/strict';
+import * as F from '../app/js/core/finance.js';
+import * as I from '../app/js/core/importer.js';
+import { defaultSettings } from '../app/js/core/model.js';
+
+let passed = 0, failed = 0;
+const results = [];
+async function test(name, fn) {
+  try { await fn(); passed++; results.push(['ok', name]); }
+  catch (e) { failed++; results.push(['FAIL', name, e.message]); }
+}
+
+const TODAY = '2026-12-15';
+const anchorAt = Date.parse('2026-12-15T02:00:00+02:00');
+function baseState(over = {}) {
+  const settings = { ...defaultSettings(), overdraftLimit: 5000, ...over.settings };
+  return {
+    settings,
+    methods: [{ id: 'bank', type: 'bank', name: 'b' }, { id: 'debit', type: 'debit', name: 'd' }, { id: 'credit', type: 'credit', name: 'c' }, { id: 'cash', type: 'cash', name: 'x' }],
+    categories: [
+      { id: 'rent', name: 'rent', group: 'fixed', budget: 2000, linkedRecurringId: 'r-rent' },
+      { id: 'food', name: 'food', group: 'variable', budget: 900 },
+      { id: 'fun', name: 'fun', group: 'variable', budget: 300 },
+    ],
+    transactions: [], recurring: [
+      { id: 'r-sal', name: 'sal', kind: 'income', amount: 6000, day: 5, everyMonths: 1, startDate: '2026-01-01', active: true, isSalary: true, methodId: 'bank' },
+      { id: 'r-rent', name: 'rent', kind: 'expense', amount: 2000, day: 15, everyMonths: 1, startDate: '2026-01-01', active: true, methodId: 'bank', categoryId: 'rent' },
+    ],
+    commitments: [], anchors: [{ id: 'a1', amount: 500, at: anchorAt }], goals: [], rules: [], budgets: {}, marks: {},
+    ...over,
+  };
+}
+
+await test('cycle boundaries: 5th to 4th', () => {
+  const c = F.cycleOf('2026-12-15', 5);
+  assert.equal(c.key, '2026-12'); assert.equal(c.start, '2026-12-05'); assert.equal(c.end, '2027-01-04'); assert.equal(c.days, 31);
+  assert.equal(F.cycleOf('2027-01-04', 5).key, '2026-12');
+  assert.equal(F.cycleOf('2027-01-05', 5).key, '2027-01');
+});
+
+await test('week starts Sunday', () => {
+  const w = F.weekOf('2026-12-15'); // Tuesday
+  assert.equal(w.start, '2026-12-13'); assert.equal(w.end, '2026-12-19');
+});
+
+await test('synthetic scenario: 900 − 2,500 − 150 − 120 = −1,870 before salary', () => {
+  const s = baseState({
+    anchors: [{ id: 'a', amount: 900, at: anchorAt }],
+    recurring: [
+      { id: 'sal', kind: 'income', amount: 7000, day: 5, everyMonths: 1, startDate: '2026-12-01', active: true, isSalary: true, methodId: 'bank', name: 'משכורת' },
+      { id: 'rent', kind: 'expense', amount: 2500, day: 15, everyMonths: 1, startDate: '2026-12-15', active: true, methodId: 'bank', name: 'שכירות' },
+    ],
+    commitments: [
+      { id: 'w', name: 'מים', amount: 150, dueDate: null, kind: 'expense', status: 'open' },
+      { id: 'c', name: 'אשראי', amount: 120, dueDate: null, kind: 'expense', status: 'open' },
+    ],
+  });
+  const fc = F.forecast(s, { today: TODAY, horizon: '2027-01-04' });
+  assert.equal(fc.beforeSalary.salaryDate, '2027-01-05');
+  assert.equal(fc.beforeSalary.endBalance, -1870);
+  assert.equal(fc.min.balance, -1870);
+});
+
+await test('paid commitment is not counted twice', () => {
+  const s = baseState({ commitments: [{ id: 'k', name: 'x', amount: 300, dueDate: '2026-12-20', kind: 'expense', status: 'paid' }] });
+  const fc = F.forecast(s, { today: TODAY, horizon: '2026-12-31' });
+  assert.ok(!fc.events.some((e) => e.id === 'k'));
+});
+
+await test('rent occurrence linked to a transaction is not counted again', () => {
+  const s = baseState();
+  const before = F.forecast(s, { today: TODAY, horizon: '2026-12-31' });
+  s.transactions.push({ id: 't', kind: 'expense', amount: 2000, date: '2026-12-15', methodId: 'bank', categoryId: 'rent', linkKey: 'r-rent@2026-12-15', createdAt: anchorAt + 1000 });
+  const after = F.forecast(s, { today: TODAY, horizon: '2026-12-31' });
+  // Before: rent is a pending event. After: the tx is part of the estimated balance, the event is gone. End balance identical.
+  assert.equal(before.series.at(-1).balance, after.series.at(-1).balance);
+  assert.ok(!after.events.some((e) => e.id === 'r-rent@2026-12-15'));
+});
+
+await test('credit purchase affects budget but not bank; card bill affects bank but not budget', () => {
+  const s = baseState();
+  s.transactions.push({ id: 'p', kind: 'expense', amount: 100, date: '2026-12-15', methodId: 'credit', categoryId: 'food', createdAt: anchorAt + 5 });
+  s.transactions.push({ id: 'b', kind: 'card_bill', amount: 100, date: '2026-12-15', methodId: 'bank', createdAt: anchorAt + 6 });
+  const bs = F.budgetSummary(s, TODAY);
+  assert.equal(bs.rows.find((r) => r.id === 'food').spent, 100);
+  assert.equal(bs.totalSpent, 100);
+  const eb = F.estimatedBalance(s, TODAY);
+  assert.equal(eb.balance, 400);
+});
+
+await test('debit purchase hits both budget and bank', () => {
+  const s = baseState();
+  s.transactions.push({ id: 'p', kind: 'expense', amount: 60, date: '2026-12-15', methodId: 'debit', categoryId: 'food', createdAt: anchorAt + 5 });
+  assert.equal(F.estimatedBalance(s, TODAY).balance, 440);
+  assert.equal(F.budgetSummary(s, TODAY).rows.find((r) => r.id === 'food').spent, 60);
+});
+
+await test('opening balance: transactions before the anchor are not re-counted', () => {
+  const s = baseState();
+  s.transactions.push({ id: 'old', kind: 'expense', amount: 99, date: '2026-12-14', methodId: 'debit', categoryId: 'food' });
+  s.transactions.push({ id: 'same-before', kind: 'expense', amount: 10, date: '2026-12-15', methodId: 'debit', categoryId: 'food', createdAt: anchorAt - 1000 });
+  assert.equal(F.estimatedBalance(s, TODAY).balance, 500);
+});
+
+await test('transfers, savings, gifts are not income or spending', () => {
+  const s = baseState();
+  for (const kind of ['transfer_in', 'savings_withdrawal', 'gift', 'savings_deposit', 'cash_withdrawal']) {
+    s.transactions.push({ id: kind, kind, amount: 1000, date: '2026-12-15', methodId: 'bank', createdAt: anchorAt + 10 });
+  }
+  const bs = F.budgetSummary(s, TODAY);
+  assert.equal(bs.totalSpent, 0);
+  assert.equal(F.savingsBalance(s), 0);
+  assert.equal(F.monthlyIncome(s), 6000);
+});
+
+await test('refund reduces category spending; reimbursement too', () => {
+  const s = baseState();
+  s.transactions.push({ id: 'a', kind: 'expense', amount: 200, date: '2026-12-10', methodId: 'credit', categoryId: 'fun' });
+  s.transactions.push({ id: 'b', kind: 'refund', amount: 50, date: '2026-12-11', methodId: 'credit', categoryId: 'fun' });
+  s.transactions.push({ id: 'c', kind: 'reimbursement', amount: 30, date: '2026-12-12', methodId: 'bank', categoryId: 'fun' });
+  assert.equal(F.budgetSummary(s, TODAY).rows.find((r) => r.id === 'fun').spent, 120);
+});
+
+await test('installments spread across cycles', () => {
+  const sl = F.budgetSlices({ kind: 'expense', amount: 1000, installments: 3, date: '2026-12-10', categoryId: 'fun' }, 5);
+  assert.deepEqual(sl.map((x) => [x.cycleKey, x.amount]), [['2026-12', 333.33], ['2027-01', 333.33], ['2027-02', 333.34]]);
+});
+
+await test('personal share is used for budget', () => {
+  const s = baseState();
+  s.transactions.push({ id: 'a', kind: 'expense', amount: 300, personalShare: 150, date: '2026-12-10', methodId: 'credit', categoryId: 'food' });
+  assert.equal(F.budgetSummary(s, TODAY).rows.find((r) => r.id === 'food').spent, 150);
+});
+
+await test('budget snapshot is not rewritten when defaults change', () => {
+  const s = baseState({ budgets: { '2026-11': { id: '2026-11', items: { food: 700, fun: 300, rent: 2000 } } } });
+  s.categories.find((c) => c.id === 'food').budget = 1200;
+  assert.equal(F.budgetFor(s, '2026-11').items.food, 700);
+  assert.equal(F.budgetFor(s, '2026-12').items.food, 1200);
+});
+
+await test('estimates scenario factor changes projection, known-only does not', () => {
+  const s = baseState();
+  const a = F.forecast(s, { today: TODAY, horizon: '2027-01-04', includeEstimates: true, scenario: 'optimistic' });
+  const b = F.forecast(s, { today: TODAY, horizon: '2027-01-04', includeEstimates: true, scenario: 'conservative' });
+  const k = F.forecast(s, { today: TODAY, horizon: '2027-01-04' });
+  assert.ok(a.series.at(-1).balance > b.series.at(-1).balance);
+  assert.ok(k.series.at(-1).balance > a.series.at(-1).balance);
+  // linked rent category not double counted: known end = 500 - 2000 = -1500
+  assert.equal(k.series.at(-1).balance, -1500);
+  // realistic estimate: remaining variable 1200 over remaining 21 days of cycle (15.12-4.1)
+  const r = F.forecast(s, { today: TODAY, horizon: '2027-01-04', includeEstimates: true });
+  assert.ok(Math.abs(r.series.at(-1).balance - (-1500 - 1200)) < 1);
+});
+
+await test('overdraft exit date found after salary', () => {
+  const s = baseState();
+  const fc = F.forecast(s, { today: TODAY, horizon: '2027-03-31' });
+  assert.equal(fc.exitOverdraft, '2027-01-05');
+});
+
+await test('overdraft limit breach is flagged', () => {
+  const s = baseState({ settings: { overdraftLimit: 1000 } });
+  const fc = F.forecast(s, { today: TODAY, horizon: '2027-01-04' });
+  assert.ok(fc.overLimit);
+  assert.ok(F.alerts(s, TODAY).some((a) => a.type === 'coverage' && a.level === 'danger'));
+});
+
+await test('afford check verdicts', () => {
+  const s = baseState({ settings: { overdraftLimit: 5000 } });
+  const ok = F.affordCheck(s, TODAY, { amount: 50, categoryId: 'fun', date: TODAY, methodId: 'credit' });
+  assert.equal(ok.tone, 'ok');
+  const over = F.affordCheck(s, TODAY, { amount: 400, categoryId: 'fun', date: TODAY, methodId: 'credit' });
+  assert.match(over.verdict, /חריגה/);
+  const danger = F.affordCheck(s, TODAY, { amount: 4000, categoryId: 'fun', date: TODAY, methodId: 'debit' });
+  assert.equal(danger.tone, 'danger');
+});
+
+await test('goal progress: measured only when measurable', () => {
+  const s = baseState({ settings: { savingsOpening: 1000 } });
+  assert.equal(F.goalMetric({ metricSource: 'emergency_fund', targetValue: 5000 }, s, TODAY).pct, 0.2);
+  assert.equal(F.goalMetric({ metricSource: 'none' }, s, TODAY).pct, null);
+  assert.equal(F.goalMetric({ metricSource: 'manual', currentValue: '', targetValue: 10 }, s, TODAY).pct, null);
+  const od = F.goalMetric({ metricSource: 'overdraft', baseline: -2000 }, baseState({ anchors: [{ id: 'a', amount: -500, at: anchorAt }], recurring: [] }), TODAY);
+  const od2 = F.goalMetric({ metricSource: 'overdraft', baseline: -3000 }, baseState({ anchors: [{ id: 'a', amount: -500, at: anchorAt }] }), TODAY);
+  assert.equal(od2.current, -2500); // pending rent counted
+  assert.equal(od.pct, 0.75);
+});
+
+await test('recurring bimonthly + end date', () => {
+  const occ = F.occurrences({ active: true, day: 31, everyMonths: 2, startDate: '2026-11-01', endDate: '2027-04-30' }, '2026-11-01', '2027-12-31');
+  assert.deepEqual(occ, ['2026-11-30', '2027-01-31', '2027-03-31']);
+});
+
+
+await test('card purchases not yet charged appear on the card charge day', () => {
+  const s = baseState({ settings: { creditChargeDay: 10 } });
+  s.transactions.push({ id: 'c1', kind: 'expense', amount: 100, date: '2026-12-12', methodId: 'credit', categoryId: 'food', createdAt: anchorAt + 5 });
+  s.transactions.push({ id: 'c2', kind: 'expense', amount: 50, date: '2026-12-01', chargeDate: '2026-12-10', viaCard: true, categoryId: 'food' });
+  const fc = F.forecast(s, { today: TODAY, horizon: '2027-01-31' });
+  const ev = fc.events.find((e) => e.source === 'card');
+  assert.equal(ev.date, '2027-01-10'); assert.equal(ev.amount, -100); // c2 already charged before the anchor
+  assert.equal(F.nextChargeDate('2026-09-10', 10), '2026-10-10');
+  assert.equal(F.nextChargeDate('2026-10-07', 10), '2026-10-10');
+});
+
+await test('estimated card spending moves to the charge day', () => {
+  const s = baseState({ settings: { creditChargeDay: 10 } });
+  s.transactions.push({ id: 'h1', kind: 'expense', amount: 300, date: '2026-12-01', viaCard: true, categoryId: 'fun', chargeDate: '2026-12-10' });
+  const fc = F.forecast(s, { today: TODAY, horizon: '2027-01-04', includeEstimates: true });
+  // fun is 100% card -> its remaining budget (0 left: 300 spent of 300) adds nothing; food 900 is immediate
+  assert.ok(!fc.events.some((e) => e.label.includes('אשראי (ביום') && e.date <= '2027-01-04'));
+  const s2 = baseState({ settings: { creditChargeDay: 10 } });
+  s2.transactions.push({ id: 'h2', kind: 'expense', amount: 100, date: '2026-11-20', viaCard: true, categoryId: 'food', chargeDate: '2026-12-10' });
+  const a = F.forecast(s2, { today: TODAY, horizon: '2027-01-04', includeEstimates: true });
+  const b = F.forecast(baseState(), { today: TODAY, horizon: '2027-01-04', includeEstimates: true });
+  assert.ok(a.series.at(-1).balance > b.series.at(-1).balance); // card share pushed past the horizon
+});
+
+
+await test('split transaction counts each part in its own category', () => {
+  const s = baseState();
+  s.transactions.push({ id: 'sp', kind: 'reimbursement', amount: 900, date: '2026-12-10', methodId: 'bank', categoryId: 'food', splits: [{ categoryId: 'food', amount: 450 }, { categoryId: 'fun', amount: 450 }] });
+  s.transactions.push({ id: 'e1', kind: 'expense', amount: 1000, date: '2026-12-09', methodId: 'credit', categoryId: 'food', splits: [{ categoryId: 'food', amount: 700 }, { categoryId: 'fun', amount: 300 }] });
+  const rows = F.budgetSummary(s, TODAY).rows;
+  assert.equal(rows.find((r) => r.id === 'food').spent, 250);
+  assert.equal(rows.find((r) => r.id === 'fun').spent, -150);
+});
+
+// ---------- Import ----------
+await test('parse amounts in bank formats', () => {
+  assert.equal(I.parseAmount('1,234.50'), 1234.5);
+  assert.equal(I.parseAmount('-88'), -88);
+  assert.equal(I.parseAmount('12.30-'), -12.3);
+  assert.equal(I.parseAmount('₪ 45'), 45);
+  assert.equal(I.parseAmount(''), null);
+  assert.equal(I.parseAmount('abc'), null);
+});
+await test('parse dates', () => {
+  assert.equal(I.parseDate('05/12/2026'), '2026-12-05');
+  assert.equal(I.parseDate('5.12.26'), '2026-12-05');
+  assert.equal(I.parseDate('46361'), '2026-12-05');
+  assert.equal(I.parseDate('31/02/2026'), null);
+});
+
+const bankCsv = `לאומי - תנועות בחשבון
+תאריך,תאריך ערך,תיאור,אסמכתא,בחובה,בזכות,היתרה בש"ח
+01/12/2026,01/12/2026,סופר לדוגמה,111,120.00,,1500
+02/12/2026,02/12/2026,משכורת,112,,6000.00,7500
+03/12/2026,03/12/2026,מקס איט פיננסים,113,"1,850.00",,5650
+03/12/2026,03/12/2026,העברה לחשבון,114,500,,5150
+03/12/2026,03/12/2026,ספק עלום,115,42,,5108
+סה"כ,,,,,,`;
+
+await test('bank CSV: header, kinds, review flags, anchor inclusion', () => {
+  const rows = I.parseDelimited(bankCsv);
+  const header = I.detectHeader(rows);
+  assert.ok(header && header.index === 1);
+  assert.equal(I.detectSource(header.map), 'bank');
+  const rules = [{ id: 'r', match: 'סופר לדוגמה', categoryId: 'food' }];
+  const res = I.buildCandidates(rows, { header, source: 'bank', methodId: 'bank', rules, existing: [], anchorDate: '2026-12-02' });
+  const k = res.candidates.map((c) => c.tx.kind);
+  assert.deepEqual(k, ['expense', 'income', 'card_bill', 'transfer_out', 'expense']);
+  assert.equal(res.candidates[0].tx.categoryId, 'food');
+  assert.equal(res.candidates[0].tx.bankIncluded, true);
+  assert.equal(res.candidates[2].tx.bankIncluded, undefined);
+  assert.equal(res.candidates[4].tx.needsReview, true);
+  assert.equal(res.errors.length, 0);
+  assert.equal(res.stats.found, 5);
+});
+
+await test('duplicates detected on re-import, but repeated identical rows in one file kept', () => {
+  const csv = `תאריך,תיאור,בחובה,בזכות\n01/12/2026,קפה,12,\n01/12/2026,קפה,12,\n`;
+  const rows = I.parseDelimited(csv);
+  const header = I.detectHeader(rows);
+  const first = I.buildCandidates(rows, { header, source: 'bank', methodId: 'bank', rules: [], existing: [] });
+  assert.equal(first.stats.fresh, 2);
+  const existing = first.candidates.map((c, i) => ({ ...c.tx, id: 'e' + i }));
+  const second = I.buildCandidates(rows, { header, source: 'bank', methodId: 'bank', rules: [], existing });
+  assert.equal(second.stats.duplicates, 2);
+  assert.equal(second.stats.fresh, 0);
+});
+
+await test('credit card (MAX-like) rows: installments and refunds', () => {
+  const csv = `כרטיס לדוגמה\nתאריך עסקה,שם בית העסק,קטגוריה,סוג עסקה,סכום חיוב,מטבע חיוב,סכום עסקה מקורי,תאריך חיוב,הערות\n10/11/2026,חנות לדוגמה,שונות,תשלומים,100,₪,300,10/12/2026,תשלום 2 מתוך 3\n12/11/2026,חנות אחרת,שונות,רגילה,-40,₪,-40,10/12/2026,\n`;
+  const rows = I.parseDelimited(csv);
+  const header = I.detectHeader(rows);
+  assert.equal(I.detectSource(header.map), 'credit');
+  const res = I.buildCandidates(rows, { header, source: 'credit', methodId: 'credit', rules: [], existing: [] });
+  assert.equal(res.candidates[0].tx.installmentNo, 2);
+  assert.equal(res.candidates[0].tx.amount, 100);
+  assert.equal(res.candidates[1].tx.kind, 'refund');
+  const sl = F.budgetSlices({ ...res.candidates[0].tx, categoryId: 'x' }, 5);
+  assert.equal(sl[0].cycleKey, '2026-12');
+});
+
+await test('HTML table export (Leumi-style .xls)', () => {
+  const html = '<html><table><tr><th>תאריך</th><th>תיאור</th><th>בחובה</th><th>בזכות</th></tr><tr><td>01/12/2026</td><td>קפה &amp; מאפה</td><td>12.00</td><td></td></tr></table></html>';
+  const rows = I.parseHtmlTables(html);
+  assert.equal(rows[1][1], 'קפה & מאפה');
+  assert.ok(I.detectHeader(rows));
+});
+
+await test('Windows-1255 decoding fallback', () => {
+  const bytes = new Uint8Array([0xf9, 0xec, 0xe5, 0xed]); // שלום
+  assert.equal(I.decodeBytes(bytes), 'שלום');
+});
+
+// ---------- Stage 0: bug reproductions (synthetic data) ----------
+await test('BUG1: manual entry matched by a later import (not counted twice)', () => {
+  const manual = { id: 'm1', kind: 'expense', amount: 87.5, date: '2026-12-10', merchant: 'סופר שכונה', categoryId: 'food', methodId: 'debit', source: 'manual', note: 'חלב ולחם', createdAt: 1 };
+  const csv = `תאריך,תיאור,בחובה,בזכות\n11/12/2026,סופר השכונה בע"מ,87.50,\n12/12/2026,מאפייה,20.00,\n`;
+  const rows = I.parseDelimited(csv); const header = I.detectHeader(rows);
+  const res = I.buildCandidates(rows, { header, source: 'bank', methodId: 'bank', rules: [], existing: [manual] });
+  const c = res.candidates[0];
+  assert.equal(c.match?.id, 'm1', 'should propose the manual entry');
+  assert.equal(c.match.confidence, 'high');
+  assert.equal(c.action, 'merge');
+  assert.equal(res.candidates[1].action, 'new');
+  assert.equal(res.stats.merged, 1);
+  // Applying the merge keeps the manual note/category and adds import provenance
+  const merged = I.mergeImported(manual, c.tx, 'imp1');
+  assert.equal(merged.note, 'חלב ולחם'); assert.equal(merged.categoryId, 'food'); assert.equal(merged.id, 'm1');
+  assert.ok(merged.fingerprint); assert.equal(merged.importMerge.batch, 'imp1');
+  // Re-importing the same file finds the merged record as a duplicate
+  const again = I.buildCandidates(rows, { header, source: 'bank', methodId: 'bank', rules: [], existing: [merged, { ...res.candidates[1].tx, id: 't2' }] });
+  assert.equal(again.candidates.filter((x) => x.action !== 'skip').length, 0);
+  // Undo restores the manual record as it was
+  const restored = I.unmergeImported(merged);
+  assert.deepEqual(restored, manual);
+});
+
+await test('BUG1: ambiguous match waits for the user', () => {
+  const m = (id, d) => ({ id, kind: 'expense', amount: 50, date: d, merchant: 'קפה', categoryId: 'food', methodId: 'debit', source: 'manual', createdAt: 1 });
+  const csv = `תאריך,תיאור,בחובה,בזכות\n11/12/2026,קפה,50.00,\n`;
+  const rows = I.parseDelimited(csv); const header = I.detectHeader(rows);
+  const res = I.buildCandidates(rows, { header, source: 'bank', methodId: 'bank', rules: [], existing: [m('a', '2026-12-10'), m('b', '2026-12-12')] });
+  const c = res.candidates[0];
+  assert.equal(c.match.confidence, 'low');
+  assert.deepEqual(c.match.ids.sort(), ['a', 'b']);
+  assert.equal(c.action, 'new'); assert.equal(c.tx.needsReview, true);
+  assert.ok(c.tx.possibleDupOf.length === 2);
+});
+
+await test('BUG1: two identical real purchases in the file are both kept', () => {
+  const csv = `תאריך,תיאור,בחובה,בזכות\n11/12/2026,קפה,12.00,\n11/12/2026,קפה,12.00,\n`;
+  const rows = I.parseDelimited(csv); const header = I.detectHeader(rows);
+  const res = I.buildCandidates(rows, { header, source: 'bank', methodId: 'bank', rules: [], existing: [] });
+  assert.equal(res.candidates.filter((x) => x.action === 'new').length, 2);
+});
+
+await test('BUG2: imported rent closes the recurring charge in the forecast', () => {
+  const st = baseState({ anchors: [{ id: 'a1', amount: 3000, at: Date.parse('2026-12-13T09:00:00+02:00') }] });
+  // rent of 2000 due 15.12, paid 14.12 by bank transfer, imported, categorised, included in the anchor
+  st.transactions.push({ id: 'rent-paid', kind: 'transfer_out', amount: 2000, date: '2026-12-14', merchant: 'העברה לבעל הדירה', categoryId: 'rent', methodId: 'bank', source: 'import' });
+  const fc = F.forecast(st, { today: '2026-12-16', horizon: '2027-01-04' });
+  assert.equal(fc.events.filter((e) => e.source === 'recurring' && e.label === 'rent').length, 0, 'rent must not be charged again');
+});
+
+await test('BUG2: a different amount in the same category does not close the charge', () => {
+  const st = baseState({ anchors: [{ id: 'a1', amount: 3000, at: Date.parse('2026-12-13T09:00:00+02:00') }] });
+  st.transactions.push({ id: 'x', kind: 'expense', amount: 150, date: '2026-12-14', merchant: 'תיקון', categoryId: 'rent', methodId: 'bank', source: 'import' });
+  const fc = F.forecast(st, { today: '2026-12-16', horizon: '2027-01-04' });
+  assert.equal(fc.events.filter((e) => e.source === 'recurring' && e.label === 'rent').length, 1);
+});
+
+await test('BUG3: shared bill 600, my part 300, roommate refunds 300 → budget 300', () => {
+  const st = baseState({ categories: [...baseState().categories, { id: 'bills', name: 'bills', group: 'fixed', budget: 400 }] });
+  st.transactions.push({ id: 'e', kind: 'expense', amount: 600, personalShare: 300, date: '2026-12-08', categoryId: 'bills', methodId: 'bank' });
+  st.transactions.push({ id: 'r', kind: 'reimbursement', amount: 300, date: '2026-12-12', categoryId: 'bills', methodId: 'bank' });
+  assert.equal(F.spendingByCategory(st, '2026-12').bills, 300);
+  const rec = F.openReceivables(st);
+  assert.equal(rec.length, 0);
+});
+
+await test('BUG3: partial refund keeps the rest as expected, not as income', () => {
+  const st = baseState({ categories: [...baseState().categories, { id: 'bills', name: 'bills', group: 'fixed', budget: 400 }] });
+  st.transactions.push({ id: 'e', kind: 'expense', amount: 600, personalShare: 300, date: '2026-12-08', categoryId: 'bills', methodId: 'bank' });
+  st.transactions.push({ id: 'r', kind: 'reimbursement', amount: 100, date: '2026-12-12', methodId: 'bank' });
+  assert.equal(F.spendingByCategory(st, '2026-12').bills, 300);
+  const rec = F.openReceivables(st);
+  assert.equal(rec.length, 1); assert.equal(rec[0].open, 200);
+  assert.equal(F.monthlyIncome(st), 6000);
+});
+
+await test('BUG3: refund without a shared expense still reduces spending', () => {
+  const st = baseState();
+  st.transactions.push({ id: 'e', kind: 'expense', amount: 200, date: '2026-12-08', categoryId: 'food', methodId: 'bank' });
+  st.transactions.push({ id: 'r', kind: 'reimbursement', amount: 80, date: '2026-12-12', categoryId: 'food', methodId: 'bank' });
+  assert.equal(F.spendingByCategory(st, '2026-12').food, 120);
+});
+
+await test('BUG4: daily estimate adds up to the exact agora', () => {
+  const st = baseState({ categories: [{ id: 'food', name: 'food', group: 'variable', budget: 250 }], recurring: [], anchors: [{ id: 'a1', amount: 1200, at: Date.parse('2026-12-05T08:00:00+02:00') }] });
+  const fc = F.forecast(st, { today: '2026-12-05', horizon: '2027-01-04', includeEstimates: true });
+  const est = fc.events.filter((e) => e.source === 'estimate').reduce((a, e) => a + Math.round(e.amount * 100), 0);
+  assert.equal(est, -25000);
+});
+
+await test('brief 4.2 example: 1,200 − 750 − 200 ≤ 250 free before salary', () => {
+  const st = baseState({ categories: [{ id: 'food', name: 'food', group: 'variable', budget: 200 }], recurring: [
+    { id: 'r-sal', name: 'sal', kind: 'income', amount: 6000, day: 5, everyMonths: 1, startDate: '2026-01-01', active: true, isSalary: true, methodId: 'bank' },
+    { id: 'r-bill', name: 'bill', kind: 'expense', amount: 750, day: 20, everyMonths: 1, startDate: '2026-01-01', active: true, methodId: 'bank' }],
+    anchors: [{ id: 'a1', amount: 1200, at: Date.parse('2026-12-06T08:00:00+02:00') }] });
+  const fc = F.forecast(st, { today: '2026-12-06', horizon: '2027-01-05', includeEstimates: true });
+  assert.ok(fc.beforeSalary.endBalance <= 250 + 0.001, `got ${fc.beforeSalary.endBalance}`);
+  assert.ok(fc.beforeSalary.endBalance >= 249.99);
+});
+
+console.log(results.map((r) => r.join('  ')).join('\n'));
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);
