@@ -1,7 +1,8 @@
 // Local, in-browser parsing of bank / credit-card exports. Nothing is uploaded.
 // Supports CSV/TSV text, pasted tables, HTML-table ".xls" exports and .xlsx files.
 
-import { classify, fingerprint, normMerchant } from './finance.js';
+import { classify, fingerprint, normMerchant, KINDS, similarNames } from './finance.js';
+import { addDays, diffDays } from './dates.js';
 import { isValidISO } from './dates.js';
 
 // ---------- Decoding ----------
@@ -54,10 +55,23 @@ export function parseHtmlTables(html) {
 }
 
 // ---------- XLSX (zip + XML), using the browser's DecompressionStream ----------
+// Limits: a bank export is a few hundred KB. Anything far larger is refused rather than
+// risking a frozen app (including "zip bombs" that expand enormously).
+export const LIMITS = { fileBytes: 15 * 1024 * 1024, partBytes: 60 * 1024 * 1024, rows: 20000 };
 async function inflateRaw(data) {
   const ds = new DecompressionStream('deflate-raw');
-  const stream = new Blob([data]).stream().pipeThrough(ds);
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = new Blob([data]).stream().pipeThrough(ds).getReader();
+  const chunks = []; let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > LIMITS.partBytes) { await reader.cancel(); throw new Error('הקובץ גדול מדי לפענוח בטוח'); }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total); let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
 }
 async function unzip(buf) {
   const u8 = new Uint8Array(buf);
@@ -130,13 +144,18 @@ export async function parseXlsx(buf) {
 }
 
 export async function fileToRows(file) {
+  if (file.size > LIMITS.fileBytes) throw new Error('הקובץ גדול מדי (מעל 15MB). כדאי לייצא טווח תאריכים קצר יותר.');
   const buf = await file.arrayBuffer();
   const u8 = new Uint8Array(buf);
-  if (u8[0] === 0x50 && u8[1] === 0x4b) return { rows: await parseXlsx(buf), format: 'xlsx' };
-  if (u8[0] === 0xd0 && u8[1] === 0xcf) throw new Error('זהו קובץ Excel ישן (XLS בינארי). פתח אותו ושמור מחדש כ-XLSX או CSV, ואז נסה שוב.');
-  const text = decodeBytes(u8);
-  if (/<table|<tr/i.test(text.slice(0, 20000))) return { rows: parseHtmlTables(text), format: 'html' };
-  return { rows: parseDelimited(text), format: 'csv' };
+  let res;
+  if (u8[0] === 0x50 && u8[1] === 0x4b) res = { rows: await parseXlsx(buf), format: 'xlsx' };
+  else if (u8[0] === 0xd0 && u8[1] === 0xcf) throw new Error('זהו קובץ Excel ישן (XLS בינארי). פתח אותו ושמור מחדש כ-XLSX או CSV, ואז נסה שוב.');
+  else {
+    const text = decodeBytes(u8);
+    res = /<table|<tr/i.test(text.slice(0, 20000)) ? { rows: parseHtmlTables(text), format: 'html' } : { rows: parseDelimited(text), format: 'csv' };
+  }
+  if (res.rows.length > LIMITS.rows) throw new Error(`יותר מ־${LIMITS.rows.toLocaleString('he-IL')} שורות. כדאי לייצא טווח תאריכים קצר יותר.`);
+  return res;
 }
 
 // ---------- Values ----------
@@ -247,6 +266,9 @@ export function buildCandidates(rows, { header, source, methodId, methodsByType 
   const existingFp = new Map();
   for (const t of existing || []) existingFp.set(t.fingerprint || fingerprint(t), t);
   const seenInFile = {};
+  // Manual entries that an imported row may be the same purchase as.
+  const manual = (existing || []).filter((t) => !t.trashedAt && t.source !== 'import' && !t.fingerprint && !t.importMerge);
+  const claimed = new Set();
   for (let i = header.index + 1; i < rows.length; i++) {
     const r = rows[i];
     if (i !== header.index && r.join('|') === (rows[header.index] || []).join('|')) continue; // repeated header (next sheet)
@@ -332,21 +354,71 @@ export function buildCandidates(rows, { header, source, methodId, methodsByType 
     fp = `${fp}#${seenInFile[fp]}`;
     tx.fingerprint = fp;
     const dup = existingFp.get(fp) || null;
-    out.push({ tx, duplicateOf: dup ? dup.id : null, include: !dup, row: i + 1 });
+    const cand = { tx, duplicateOf: dup ? dup.id : null, include: !dup, row: i + 1, action: dup ? 'skip' : 'new', match: null };
+    if (!dup) {
+      const m = findManualMatch(tx, manual, claimed);
+      if (m) {
+        cand.match = m;
+        if (m.confidence === 'high') { cand.action = 'merge'; claimed.add(m.id); }
+        else { tx.needsReview = true; tx.possibleDupOf = m.ids; }
+      }
+    }
+    out.push(cand);
   }
   const dates = out.map((c) => c.tx.date).sort();
   return {
     candidates: out, errors,
     stats: {
       found: out.length,
-      fresh: out.filter((c) => !c.duplicateOf).length,
+      fresh: out.filter((c) => c.action === 'new').length,
+      merged: out.filter((c) => c.action === 'merge').length,
       duplicates: out.filter((c) => c.duplicateOf).length,
       review: out.filter((c) => c.tx.needsReview).length,
-      totalOut: Math.round(out.filter((c) => !c.duplicateOf && ['expense', 'card_bill', 'transfer_out', 'cash_withdrawal', 'savings_deposit'].includes(c.tx.kind)).reduce((a, c) => a + c.tx.amount, 0) * 100) / 100,
-      totalIn: Math.round(out.filter((c) => !c.duplicateOf && ['income', 'refund', 'transfer_in', 'savings_withdrawal', 'gift', 'reimbursement'].includes(c.tx.kind)).reduce((a, c) => a + c.tx.amount, 0) * 100) / 100,
+      totalOut: Math.round(out.filter((c) => c.action === 'new' && ['expense', 'card_bill', 'transfer_out', 'cash_withdrawal', 'savings_deposit'].includes(c.tx.kind)).reduce((a, c) => a + c.tx.amount, 0) * 100) / 100,
+      totalIn: Math.round(out.filter((c) => c.action === 'new' && ['income', 'refund', 'transfer_in', 'savings_withdrawal', 'gift', 'reimbursement'].includes(c.tx.kind)).reduce((a, c) => a + c.tx.amount, 0) * 100) / 100,
       from: dates[0] || null, to: dates[dates.length - 1] || null,
     },
   };
+}
+
+// Same money direction, same amount to the agora, within 4 days. One candidate that is close
+// in date or name → 'high' (merged by default, can be changed in the preview); several → 'low'
+// (imported as new, flagged for review with the candidates).
+const bankSign = (k) => Math.sign(KINDS[k]?.bank || 0);
+export function findManualMatch(tx, manual, claimed = new Set()) {
+  const date = tx.date;
+  const list = manual.filter((t) => !claimed.has(t.id) && bankSign(t.kind) === bankSign(tx.kind)
+    && Math.round(t.amount * 100) === Math.round(tx.amount * 100)
+    && Math.abs(diffDays(t.date, date)) <= 4);
+  if (!list.length) return null;
+  if (list.length === 1) {
+    const t = list[0];
+    const close = Math.abs(diffDays(t.date, date)) <= 2 || similarNames(t.merchant, tx.merchant);
+    return close ? { id: t.id, ids: [t.id], confidence: 'high' } : { id: null, ids: [t.id], confidence: 'low' };
+  }
+  return { id: null, ids: list.map((t) => t.id), confidence: 'low' };
+}
+
+// Merge an imported row into the manual record: the user's fields (category, note, shares,
+// splits, name) stay; import provenance is added. Overwritten fields are kept for undo.
+const MERGE_FIELDS = ['fingerprint', 'postDate', 'chargeDate', 'viaCard', 'installments', 'installmentNo', 'issuerCategory', 'importedMerchant', 'bankIncluded', 'methodId', 'source'];
+export function mergeImported(manualTx, imp, batch, now = Date.now()) {
+  const next = { ...imp, importedMerchant: imp.merchant, source: 'manual+import' };
+  const prev = {};
+  const out = { ...manualTx };
+  for (const f of MERGE_FIELDS) {
+    if (next[f] === undefined || next[f] === null && manualTx[f] == null) continue;
+    prev[f] = f in manualTx ? [true, manualTx[f]] : [false];
+    out[f] = next[f];
+  }
+  out.importMerge = { batch, at: now, prev };
+  return out;
+}
+export function unmergeImported(tx) {
+  if (!tx.importMerge) return tx;
+  const { importMerge, ...out } = tx;
+  for (const [f, [had, v]] of Object.entries(importMerge.prev)) { if (had) out[f] = v; else delete out[f]; }
+  return out;
 }
 
 export { normMerchant };

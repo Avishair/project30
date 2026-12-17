@@ -163,6 +163,12 @@ async function afterSave(saved, existing, suggestedCat, state) {
     } else toast('העסקה עודכנה');
     return;
   }
+  // Already imported? Same amount within 4 days from a bank/card file → offer to drop the new entry.
+  const twin = state.transactions.find((t) => t.id !== saved.id && (t.source === 'import' || t.source === 'manual+import') && Math.round(t.amount * 100) === Math.round(saved.amount * 100) && Math.abs((new Date(t.date) - new Date(saved.date)) / 86400000) <= 4 && Math.sign(KINDS[t.kind]?.bank || 0) === Math.sign(KINDS[saved.kind]?.bank || 0));
+  if (twin) {
+    toast(`נשמר. ייתכן שזו "${twin.merchant || 'עסקה'}" מ־${fmtDate(twin.date)} שכבר יובאה מהקובץ.`, { action: 'זו אותה עסקה, לבטל', ms: 10000, onAction: () => store.purge('transactions', [saved.id]) });
+    return;
+  }
   // Offer to link to an open commitment / scheduled payment with the same amount.
   const bank = ['bank', 'debit'].includes(methodType(state, saved.methodId));
   if (bank && saved.kind === 'expense') {

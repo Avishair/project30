@@ -102,14 +102,22 @@ export async function importSeed(s) {
 }
 
 // ---------- CSV export (not encrypted!) ----------
+// Text that a spreadsheet could run as a formula (= + - @, tab, CR) is prefixed with an
+// apostrophe. Numbers stay numbers.
+export function csvCell(v) {
+  if (v == null) return '';
+  let s = typeof v === 'number' ? String(v) : String(v);
+  if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
 export function transactionsCsv(state) {
-  const esc = (v) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const esc = csvCell;
   const cat = Object.fromEntries(state.categories.map((c) => [c.id, c.name]));
   const met = Object.fromEntries(state.methods.map((m) => [m.id, m.name]));
   const head = ['תאריך', 'תאריך רישום', 'תאריך חיוב', 'בית עסק / תיאור', 'סוג', 'סכום', 'חלק אישי', 'קטגוריה', 'אמצעי תשלום', 'תשלומים', 'הערה', 'מקור'];
   const lines = [head.join(',')];
   for (const t of state.transactions.slice().sort((a, b) => (a.date < b.date ? 1 : -1))) {
-    lines.push([t.date, t.postDate, t.chargeDate, t.merchant, KINDS[t.kind]?.label, t.amount, t.personalShare ?? '', cat[t.categoryId] || '', met[t.methodId] || '', t.installments || 1, t.note || '', t.source || 'manual'].map(esc).join(','));
+    lines.push([t.date, t.postDate, t.chargeDate, t.merchant, KINDS[t.kind]?.label, Number(t.amount), t.personalShare == null || t.personalShare === '' ? '' : Number(t.personalShare), cat[t.categoryId] || '', met[t.methodId] || '', t.installments || 1, t.note || '', t.source || 'manual'].map(esc).join(','));
   }
   return '﻿' + lines.join('\n');
 }

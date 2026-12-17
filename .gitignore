@@ -1,0 +1,8 @@
+tests/shots/
+node_modules/
+*.zip
+private/
+*.xlsx
+*.xls
+*.csv
+backup-*.json

@@ -7,7 +7,7 @@ import { h, icon, toast, openSheet, closeAllSheets, field, input, relTime } from
 import { quickAdd } from './screens/quickadd.js';
 import { routes } from './screens/index.js';
 
-export const APP_VERSION = '1.3.2';
+export const APP_VERSION = '1.3.3';
 const root = document.getElementById('app');
 
 // ---------- Boot ----------
@@ -18,10 +18,44 @@ async function boot() {
   const vault = await db.metaGet('vault');
   if (!vault) return welcome();
   const remembered = await db.metaGet('dek');
-  if (remembered) {
+  const policy = await lockPolicy();
+  // With auto-lock on, a remembered key never opens the app by itself.
+  if (remembered && !policy.idleMin) {
     try { if (await C.verifyVaultKey(vault, remembered)) return unlocked(remembered); } catch { /* fall through */ }
   }
-  unlockScreen(vault);
+  unlockScreen(vault, { policy, hadRemembered: !!remembered });
+}
+
+// ---------- Auto-lock ----------
+// Stored on the device only (not secret): { idleMin: 0 | 1 | 5 | 15 }. Default 5.
+export async function lockPolicy() {
+  const p = await db.metaGet('lockPolicy');
+  return p && typeof p.idleMin === 'number' ? p : { idleMin: 5 };
+}
+export async function setLockPolicy(idleMin) {
+  await db.metaSet('lockPolicy', { idleMin });
+  if (idleMin) await db.metaDel('dek');
+  else if (store.hasKey()) await db.metaSet('dek', store.currentKey());
+  idleLimitMs = idleMin * 60000;
+}
+let idleLimitMs = 0, lastActive = Date.now(), hiddenAt = null, idleTimer = null;
+const lockChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('p30-lock') : null;
+function touch() { lastActive = Date.now(); }
+async function startIdleWatch() {
+  idleLimitMs = (await lockPolicy()).idleMin * 60000;
+  touch();
+  if (idleTimer) return;
+  for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll']) window.addEventListener(ev, touch, { passive: true, capture: true });
+  idleTimer = setInterval(() => { if (idleLimitMs && store.hasKey() && Date.now() - lastActive >= idleLimitMs) lockNow('idle'); }, 10000);
+  document.addEventListener('visibilitychange', () => {
+    if (!store.hasKey() || !idleLimitMs) return;
+    if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); document.body.classList.add('privacy-cover'); return; }
+    const away = hiddenAt ? Date.now() - hiddenAt : 0;
+    hiddenAt = null;
+    if (away >= idleLimitMs || Date.now() - lastActive >= idleLimitMs) lockNow('idle');
+    else { document.body.classList.remove('privacy-cover'); touch(); }
+  });
+  lockChannel?.addEventListener('message', (e) => { if (e.data === 'lock' && store.hasKey()) lockNow('other-tab', { broadcast: false }); });
 }
 
 function fatal(msg) {
@@ -30,7 +64,7 @@ function fatal(msg) {
 
 function gate(...children) {
   root.replaceChildren(h('div', { class: 'gate' }, h('div', { class: 'panel glass' }, h('div', { class: 'brand' }, 'PROJECT 30'), ...children)));
-  root.querySelector('input')?.focus();
+  root.querySelector('input:not([readonly])')?.focus();
 }
 
 function errBox() { return h('div', { class: 'notice red', role: 'alert', hidden: true, style: { marginBottom: '12px' } }); }
@@ -115,7 +149,7 @@ function createVaultScreen({ local }) {
       showRecovery(recoveryKey, async () => {
         await db.metaSet('vault', vault);
         if (!local && sync.isSignedIn()) { try { await sync.saveVault(vault); } catch (ex) { toast('המפתח נשמר במכשיר; העלאה לענן תנוסה שוב'); } }
-        await db.metaSet('dek', dek);
+        if (!(await lockPolicy()).idleMin) await db.metaSet('dek', dek);
         await unlocked(dek, { fresh: true });
       });
     } catch (ex) { showErr(err, ex.message); busy(btn, false, 'יצירת מפתח הצפנה'); }
@@ -138,8 +172,11 @@ function showRecovery(key, onDone) {
     btn);
 }
 
-function unlockScreen(vault) {
-  const pass = input({ type: 'password', autocomplete: 'current-password' });
+function unlockScreen(vault, { policy = { idleMin: 5 }, hadRemembered = false } = {}) {
+  // A fixed, non-secret user name lets the iPhone/Mac password manager offer the saved
+  // passphrase with Face ID / Touch ID. Saving it there is the user's choice.
+  const user = h('input', { type: 'text', name: 'username', autocomplete: 'username', value: 'PROJECT 30', readonly: true, tabindex: '-1', 'aria-hidden': 'true', class: 'sr-only' });
+  const pass = input({ type: 'password', autocomplete: 'current-password', name: 'password' });
   const remember = h('input', { type: 'checkbox', checked: true });
   const err = errBox();
   const btn = h('button', { class: 'btn block', type: 'submit' }, 'פתיחה');
@@ -149,12 +186,21 @@ function unlockScreen(vault) {
     e.preventDefault(); showErr(err, ''); busy(btn, true, 'פותח…');
     try {
       const dek = useRecovery ? await C.unlockWithRecovery(vault, pass.value) : await C.unlockWithPassphrase(vault, pass.value);
-      if (remember.checked) await db.metaSet('dek', dek); else await db.metaDel('dek');
+      // Auto-lock on: the remembered key is removed only now, after the passphrase was proven.
+      if (!policy.idleMin && remember.checked) await db.metaSet('dek', dek); else await db.metaDel('dek');
+      pass.value = '';
       await unlocked(dek);
     } catch (ex) { showErr(err, ex.message); busy(btn, false, 'פתיחה'); }
-  } }, err, h('label', { class: 'field' }, lbl, pass),
-  h('label', { class: 'check' }, remember, h('span', { class: 'small' }, 'לזכור במכשיר הזה (לא לבקש שוב בכל פתיחה)')), btn);
-  gate(h('h1', null, 'פתיחת הנתונים'), form,
+  } }, err, user, h('label', { class: 'field' }, lbl, pass),
+  policy.idleMin
+    ? h('p', { class: 'tiny muted' }, `האפליקציה ננעלת אחרי ${policy.idleMin === 1 ? 'דקה' : policy.idleMin + ' דקות'} בלי שימוש. אפשר לשנות בהגדרות > אבטחה ופרטיות.`)
+    : h('label', { class: 'check' }, remember, h('span', { class: 'small' }, 'לזכור במכשיר הזה (לא לבקש שוב בכל פתיחה)')), btn);
+  let lockedReason = null;
+  try { lockedReason = sessionStorage.getItem('p30-locked'); sessionStorage.removeItem('p30-locked'); } catch { /* ignore */ }
+  gate(h('h1', null, 'פתיחת הנתונים'),
+    lockedReason === 'idle' ? h('p', { class: 'muted small' }, 'המידע ננעל אחרי חוסר שימוש.') : lockedReason ? h('p', { class: 'muted small' }, 'המידע נעול.') : null,
+    hadRemembered && policy.idleMin ? h('div', { class: 'notice blue small', style: { marginBottom: '12px' } }, 'חדש: נעילה אוטומטית. מעכשיו האפליקציה תבקש את הביטוי הסודי אחרי חוסר שימוש. אם שכחת אותו, אפשר לפתוח עם מפתח השחזור.') : null,
+    form,
     h('button', { class: 'btn ghost block mt', type: 'button', onclick: (e) => {
       useRecovery = !useRecovery; lbl.textContent = useRecovery ? 'מפתח שחזור' : 'ביטוי סודי';
       pass.type = useRecovery ? 'text' : 'password'; pass.dir = useRecovery ? 'ltr' : 'auto';
@@ -168,16 +214,22 @@ async function unlocked(dek, { fresh = false } = {}) {
   db.requestPersistence();
   if (fresh) await store.makeSnapshot('יצירת מאגר');
   startShell();
+  startIdleWatch();
   if (sync.isConfigured() && sync.isSignedIn()) sync.startAutoSync();
   if (store.decryptErrors()) toast(`${store.decryptErrors()} רשומות לא נפתחו (מפתח שונה). הנתונים לא נמחקו.`);
 }
 
-export async function lockNow() {
-  await db.metaDel('dek');
+// Locking drops the key and every decrypted value by reloading the page; records stay
+// encrypted in IndexedDB, unsynced changes included.
+export async function lockNow(reason = 'manual', { broadcast = true } = {}) {
+  document.body.classList.add('privacy-cover');
+  if (reason === 'manual' || (await lockPolicy()).idleMin) await db.metaDel('dek');
+  if (broadcast) lockChannel?.postMessage('lock');
   await store.lock();
   closeAllSheets();
-  location.hash = '';
-  boot();
+  root.replaceChildren();
+  try { sessionStorage.setItem('p30-locked', reason); } catch { /* storage may be unavailable */ }
+  location.replace(location.pathname);
 }
 
 export async function connectCloud() {

@@ -13,10 +13,13 @@ export function renderFinOverview() {
   const bs = F.budgetSummary(state, t);
   const eb = F.estimatedBalance(state, t);
   const review = state.transactions.filter((x) => x.needsReview).length;
+  const owed = F.openReceivables(state);
+  const owedSum = owed.reduce((a, r) => a + r.open, 0);
   return h('div', null, topbar('כספים', { sub: `מחזור ${fmtDate(bs.cycle.start)}–${fmtDate(bs.cycle.end)}` }),
     h('div', { class: 'grid2 mb' },
       h('div', { class: 'card glass' }, h('h2', null, 'יתרה משוערת'), h('div', { class: `mid ${eb && eb.balance < 0 ? 'neg' : ''}` }, eb ? money(eb.balance) : '—')),
       h('div', { class: 'card glass' }, h('h2', null, 'הוצאות החודש'), h('div', { class: 'mid' }, money(bs.totalSpent)), h('div', { class: 'tiny muted' }, `מתוך ${fmtMoney(bs.totalPlanned)}`))),
+    owed.length ? h('div', { class: 'notice blue small mb' }, `החזרים צפויים מהוצאות משותפות: ${fmtMoney(owedSum, { decimals: true })} (${owed.length}). לא נספרים ככסף עד שמתקבלים.`) : null,
     navList([
       ['#/fin/dash', 'לוח הוצאות', 'לאן הלך הכסף: קטגוריות, מגמות, בתי עסק'],
       ['#/fin/budget', 'תקציב מול ביצוע', `נותר ${fmtMoney(bs.totalLeft)} · שבוע ${fmtMoney(bs.week.left)}`],

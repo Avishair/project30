@@ -7,7 +7,7 @@ import { h, append, topbar, field, input, amountInput, select, seg, checkbox, op
 import { S, today, catOptions, navList } from './common.js';
 import { HOME_WIDGETS, demoData, genericStarter, uid, defaultSettings } from '../core/model.js';
 import { METHOD_TYPES, KINDS } from '../core/finance.js';
-import { lockNow, connectCloud, APP_VERSION } from '../app.js';
+import { lockNow, connectCloud, APP_VERSION, lockPolicy, setLockPolicy } from '../app.js';
 import { allItems } from './tasks.js';
 
 export function renderMore() {
@@ -289,20 +289,39 @@ export function renderSecurity() {
         h('li', null, 'כל רשומה מוצפנת במכשיר ב-AES-256-GCM לפני שמירה ולפני סנכרון. השרת מקבל רק טקסט מוצפן.'),
         h('li', null, 'מפתח ההצפנה נגזר מהביטוי הסודי שלך (PBKDF2-SHA256, ‏600,000 סבבים). הביטוי לא נשמר ולא נשלח.'),
         h('li', null, 'בענן נשמר רק המפתח "עטוף" (מוצפן), והוא חסר תועלת בלי הביטוי או מפתח השחזור.'),
-        h('li', null, 'כל רשומה קשורה לזהות שלה, כך ששינוי או החלפה של נתונים בשרת יתגלו ויידחו.'),
+        h('li', null, 'כל רשומה קשורה לזהות שלה, כך ששינוי של רשומה בשרת או העברתה לרשומה אחרת יתגלו ויידחו.'),
         h('li', null, 'במסד הנתונים, Row Level Security מאפשר לכל משתמש לגשת רק לשורות שלו. גישה ללא התחברות חסומה.'),
         h('li', null, 'אין אנליטיקה, אין פרסומות, אין סקריפטים חיצוניים, ואין חיבור לבנק.'))),
     h('section', { class: 'card glass' }, h('h2', null, 'מגבלות — חשוב להבין'),
       h('ul', { class: 'small', style: { margin: 0, paddingInlineStart: '18px', lineHeight: 1.7 } },
-        h('li', null, 'אם בחרת "לזכור במכשיר", מי שמחזיק את המכשיר פתוח יכול לראות את הנתונים. "נעילה עכשיו" מוחקת את המפתח השמור.'),
+        h('li', null, 'בלי נעילה אוטומטית, מי שמחזיק את המכשיר פתוח יכול לראות את הנתונים.'),
+        h('li', null, 'שרת שנפרץ יכול להחזיר גרסה ישנה של רשומה, וזה עדיין לא מזוהה. התיקון מתוכנן.'),
+        h('li', null, 'המסתיר שמופיע כשעוברים לאפליקציה אחרת הוא ניסיון בלבד. ייתכן שהאייפון יצלם את המסך לפניו.'),
         h('li', null, 'ההצפנה לא מגינה אם קוד האפליקציה עצמו ישונה לרעה (למשל אם חשבון ה-GitHub ייפרץ). לכן חשוב אימות דו־שלבי ב-GitHub.'),
         h('li', null, 'אובדן הביטוי הסודי וגם מפתח השחזור = אובדן גישה לנתונים. אין דלת אחורית.'),
         h('li', null, 'אין דבר כזה אבטחה מוחלטת. המערכת בנויה כדי שדליפה מהשרת לא תחשוף את המידע שלך.'))),
+    lockSection(),
     h('section', { class: 'card glass' }, h('h2', null, 'פעולות'),
       h('div', { class: 'stack' },
         h('button', { class: 'btn block', onclick: () => lockNow() }, 'נעילה עכשיו'),
         h('button', { class: 'btn secondary block', onclick: () => changePassphraseSheet() }, 'שינוי הביטוי הסודי'),
         h('button', { class: 'btn secondary block', onclick: () => newRecoverySheet() }, 'הפקת מפתח שחזור חדש'))));
+}
+
+function lockSection() {
+  const box = h('section', { class: 'card glass' }, h('h2', null, 'נעילה אוטומטית'));
+  lockPolicy().then((p) => {
+    const sel = select([['1', 'אחרי דקה'], ['5', 'אחרי 5 דקות (מומלץ)'], ['15', 'אחרי 15 דקות'], ['0', 'בלי נעילה (המפתח נשמר במכשיר)']], String(p.idleMin));
+    sel.addEventListener('change', async () => {
+      const v = +sel.value;
+      if (v === 0 && !(await confirmDialog({ title: 'בלי נעילה אוטומטית', text: 'מפתח ההצפנה יישמר במכשיר, והאפליקציה תיפתח בלי ביטוי סודי. מי שמחזיק את המכשיר פתוח יוכל לראות הכול.', confirm: 'הבנתי, בלי נעילה', danger: true }))) { sel.value = String(p.idleMin); return; }
+      await setLockPolicy(v); p = { idleMin: v };
+      toast(v ? 'נשמר. הנעילה תופעל אחרי חוסר שימוש.' : 'נשמר. האפליקציה לא תינעל אוטומטית.');
+    });
+    box.append(field('מתי לנעול', sel, 'נעילה מוחקת את המפתח מהזיכרון. הפתיחה דורשת את הביטוי הסודי. מעבר קצר לאפליקציה אחרת לא נועל.'),
+      h('p', { class: 'tiny muted' }, 'כדי להקליד פחות: אפשר לשמור את הביטוי הסודי במנהל הסיסמאות של האייפון, ואז למלא אותו עם Face ID. זו בחירה שלך: הביטוי יישמר אצל Apple, מוצפן.'));
+  });
+  return box;
 }
 
 function changePassphraseSheet() {
