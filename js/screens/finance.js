@@ -18,6 +18,7 @@ export function renderFinOverview() {
       h('div', { class: 'card glass' }, h('h2', null, 'יתרה משוערת'), h('div', { class: `mid ${eb && eb.balance < 0 ? 'neg' : ''}` }, eb ? money(eb.balance) : '—')),
       h('div', { class: 'card glass' }, h('h2', null, 'הוצאות החודש'), h('div', { class: 'mid' }, money(bs.totalSpent)), h('div', { class: 'tiny muted' }, `מתוך ${fmtMoney(bs.totalPlanned)}`))),
     navList([
+      ['#/fin/dash', 'לוח הוצאות', 'לאן הלך הכסף: קטגוריות, מגמות, בתי עסק'],
       ['#/fin/budget', 'תקציב מול ביצוע', `נותר ${fmtMoney(bs.totalLeft)} · שבוע ${fmtMoney(bs.week.left)}`],
       ['#/fin/tx', 'עסקאות', review ? `${review} עסקאות ממתינות לבדיקה` : `${state.transactions.length} עסקאות`],
       ['#/fin/flow', 'תזרים ותחזית יתרה', 'מה צפוי לקרות לחשבון'],
@@ -182,6 +183,7 @@ let txSelected = new Set();
 export function renderTx(params) {
   const state = S();
   if (params.filter === 'review') { txPrefs.view = 'review'; txPrefs.period = 'all'; history.replaceState(null, '', '#/fin/tx'); }
+  if (params.q != null) { txPrefs.q = params.q; txPrefs.view = 'all'; txPrefs.period = 'all'; history.replaceState(null, '', '#/fin/tx'); }
   if (params.filter === 'uncat') { txPrefs.view = 'uncat'; txPrefs.period = 'all'; history.replaceState(null, '', '#/fin/tx'); }
   const P = txPrefs;
   const wrap = h('div');
@@ -282,7 +284,7 @@ export function renderTx(params) {
       const cb = h('input', { type: 'checkbox', 'aria-label': 'בחירה', checked: selected.has(x.id), style: { width: '20px', height: '20px' }, onclick: (e) => e.stopPropagation(), onchange: (e) => { e.target.checked ? selected.add(x.id) : selected.delete(x.id); drawBulk(); } });
       card.append(h('div', { class: 'row', style: { cursor: 'pointer' }, onclick: () => quickAdd(store.get('transactions', x.id)) }, cb,
         h('div', { class: 'grow' }, h('div', { class: 'title ellipsis' }, x.merchant || k.label),
-          h('div', { class: 'meta ellipsis' }, [x.categoryId ? catName(state, x.categoryId) : (k.budget ? 'ללא קטגוריה' : k.label), methodName(state, x.methodId), x.installments > 1 ? `${x.installmentNo ? x.installmentNo + '/' : ''}${x.installments} תשלומים` : null, x.personalShare != null && x.personalShare !== '' ? `חלקי ${fmtMoney(x.personalShare)}` : null].filter(Boolean).join(' · '),
+          h('div', { class: 'meta ellipsis' }, [x.splits?.length ? `מפוצל: ${x.splits.map((sp) => catName(state, sp.categoryId)).join(' + ')}` : x.categoryId ? catName(state, x.categoryId) : (k.budget ? 'ללא קטגוריה' : k.label), methodName(state, x.methodId), x.installments > 1 ? `${x.installmentNo ? x.installmentNo + '/' : ''}${x.installments} תשלומים` : null, x.personalShare != null && x.personalShare !== '' ? `חלקי ${fmtMoney(x.personalShare)}` : null].filter(Boolean).join(' · '),
             x.needsReview ? h('span', { class: 'pill amber', style: { marginInlineStart: '6px' } }, 'לבדיקה') : null)),
         h('div', { class: 'end' }, h('span', { class: `money ${sign > 0 ? 'pos' : ''}` }, fmtMoney(sign * x.amount, { sign: sign > 0, decimals: true })))));
     }

@@ -8,6 +8,7 @@ import { S, today, catOptions, navList } from './common.js';
 import { HOME_WIDGETS, demoData, genericStarter, uid, defaultSettings } from '../core/model.js';
 import { METHOD_TYPES, KINDS } from '../core/finance.js';
 import { lockNow, connectCloud, APP_VERSION } from '../app.js';
+import { allItems } from './tasks.js';
 
 export function renderMore() {
   const st = sync.getStatus();
@@ -23,7 +24,7 @@ export function renderMore() {
       ['#/feedback', 'משוב ותקלות', 'לרשום ולייצא כדי להעביר לפיתוח'],
     ]),
     h('div', { class: 'section-title' }, 'בשלבים הבאים'),
-    h('div', { class: 'card glass small muted' }, 'קריירה · רילוקיישן · הרגלים · ניסויים · ביקורת שבועית וחודשית · מסמך ההתחייבות · תובנות · סימולטור הכנסה. המודולים האלה ייבנו בשלבים 3–4, והנתונים הקיימים יישמרו.'),
+    h('div', { class: 'card glass small muted' }, 'רילוקיישן · הרגלים · ניסויים · ביקורת שבועית וחודשית · מסמך ההתחייבות · תובנות · סימולטור הכנסה. המודולים האלה ייבנו בעדכונים הבאים, והנתונים הקיימים יישמרו.'),
     h('p', { class: 'tiny muted center mt' }, `PROJECT 30 · גרסה ${APP_VERSION}`));
 }
 
@@ -105,8 +106,7 @@ export function renderPriorities() {
   const ins = [0, 1, 2].map((i) => input({ value: (s.priorities || [])[i] || '', placeholder: `עדיפות ${i + 1}` }));
   const suggest = () => {
     const st = S(); const t = today();
-    const list = [];
-    for (const g of st.goals) if (g.status === 'active') for (const m of g.milestones || []) if (!m.done) list.push({ title: m.title, date: m.date || '9999', pr: g.priority || 99 });
+    const list = allItems().filter((it) => !it.done && !it.cancelled && (it.kind === 'task' || it.goal?.status === 'active')).map((it) => ({ title: it.title, date: it.date || '9999', pr: it.kind === 'task' ? it.priority : (it.goal?.priority || 99) }));
     list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.pr - b.pr));
     list.slice(0, 3).forEach((x, i) => { ins[i].value = x.title; });
     if (!list.length) toast('אין אבני דרך פתוחות להצעה');
@@ -392,7 +392,7 @@ export function renderBackup() {
 function storeKey() { return store.currentKey(); }
 
 // ---------- Trash ----------
-const COLL_HE = { docs: 'מסמך / מחשבה', transactions: 'עסקה', categories: 'קטגוריה', goals: 'מטרה', commitments: 'התחייבות', recurring: 'חיוב קבוע', rules: 'כלל', methods: 'אמצעי תשלום', anchors: 'יתרה' };
+const COLL_HE = { tasks: 'משימה', career: 'קריירה', docs: 'מסמך / מחשבה', transactions: 'עסקה', categories: 'קטגוריה', goals: 'מטרה', commitments: 'התחייבות', recurring: 'חיוב קבוע', rules: 'כלל', methods: 'אמצעי תשלום', anchors: 'יתרה' };
 export function renderTrash() {
   const items = store.trashed();
   return h('div', null, topbar('סל מחזור', { back: '#/more', actions: items.length ? [h('button', { class: 'btn small secondary', onclick: async () => {

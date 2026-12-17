@@ -6,6 +6,8 @@ import { S, today } from './common.js';
 import { syncBadge } from '../app.js';
 import { updateBalance } from './finance.js';
 import { HOME_WIDGETS } from '../core/model.js';
+import { upcomingItems, taskRow } from './tasks.js';
+import { visibleInsights } from '../core/insights.js';
 
 const hello = () => {
   const hr = new Date().getHours();
@@ -110,7 +112,20 @@ export function renderHome() {
     return h('a', { class: 'card glass', href: '#/goals', style: { display: 'block', textDecoration: 'none' } }, h('h2', null, 'אבני דרך קרובות'),
       h('div', { class: 'stack' }, list.slice(0, 4).map((m) => h('div', { class: 'between small' }, h('span', { class: 'ellipsis' }, m.title), h('span', { class: m.date < t ? 'neg' : 'muted' }, fmtDate(m.date))))));
   };
+  W.tasks = () => {
+    const list = upcomingItems(5).filter((it) => it.kind === 'task');
+    if (!list.length) return null;
+    return h('section', { class: 'card glass' }, h('div', { class: 'between' }, h('h2', { style: { margin: 0 } }, 'משימות קרובות'), h('a', { class: 'small muted', href: '#/tasks' }, 'הכול')),
+      h('div', { class: 'list mt', style: { margin: '0 -18px -10px' } }, list.map((it) => taskRow(it, t))));
+  };
   W.insight = () => {
+    const recs = visibleInsights({ ...state, tasks: store.all('tasks'), career: store.all('career') }, t, store.all('decisions'));
+    if (recs.length) return h('a', { class: 'card glass', href: '#/suggest', style: { display: 'block', textDecoration: 'none' } },
+      h('div', { class: 'between' }, h('h2', { style: { margin: 0 } }, 'המלצה'), h('span', { class: 'tiny muted' }, recs.length > 1 ? `עוד ${recs.length - 1}` : '')),
+      h('div', { class: 'title mt' }, recs[0].title), h('div', { class: 'small muted', style: { marginTop: '4px' } }, recs[0].finding));
+    return legacyInsight();
+  };
+  const legacyInsight = () => {
     // Only when there is enough data; never invented.
     const rows = bs.rows.filter((r) => r.group === 'variable' && r.prevSpent > 0 && r.spent > 0);
     const elapsed = diffDays(bs.cycle.start, t) + 1;
@@ -133,7 +148,9 @@ export function renderHome() {
       h('p', { style: { marginTop: 0 } }, 'המערכת ריקה. אפשר לטעון נתוני ניסיון כדי לבדוק אותה, או לייבא את קובץ נתוני הפתיחה האישי.'),
       h('div', { class: 'btn-row' }, h('a', { class: 'btn', href: '#/settings/data' }, 'נתוני ניסיון / ייבוא נתוני פתיחה'))));
   }
-  const widgets = (s.homeWidgets || []).filter((w) => w.visible && W[w.id]).map((w) => W[w.id]()).filter(Boolean);
+  const wl = [...(s.homeWidgets || [])];
+  for (const id of Object.keys(HOME_WIDGETS)) if (!wl.some((w) => w.id === id)) wl.push({ id, visible: true }); // new widgets appear by default
+  const widgets = wl.filter((w) => w.visible && W[w.id]).map((w) => W[w.id]()).filter(Boolean);
   return h('div', null, head, widgets,
     h('div', { class: 'center mt' }, h('a', { class: 'small muted', href: '#/settings/home' }, 'התאמת מסך הבית')));
 }

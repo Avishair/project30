@@ -75,6 +75,30 @@ export function quickAdd(existing = null, preset = {}) {
     const chargeDate = input({ type: 'date', value: tx.chargeDate || '' });
     const share = amountInput({ value: tx.personalShare ?? '', placeholder: 'כל הסכום' });
     const recurring = h('input', { type: 'checkbox' });
+    // Split into several categories
+    let splits = Array.isArray(tx.splits) ? tx.splits.map((s) => ({ ...s })) : [];
+    const splitBox = h('div');
+    const target = () => { const a = num(amount.value) || 0; const sh = num(share.value); return sh != null && !Number.isNaN(sh) ? sh : a; };
+    const drawSplits = () => {
+      if (!splits.length) { splitBox.replaceChildren(h('button', { type: 'button', class: 'btn small secondary', onclick: () => { const t0 = target(); splits = [{ categoryId: catSel.value || '', amount: t0 ? Math.round(t0 * 50) / 100 : '' }, { categoryId: '', amount: t0 ? Math.round((t0 - Math.round(t0 * 50) / 100) * 100) / 100 : '' }]; drawSplits(); } }, 'פיצול לכמה קטגוריות')); return; }
+      const sum = splits.reduce((a, s) => a + (num(s.amount) || 0), 0);
+      const left = Math.round((target() - sum) * 100) / 100;
+      splitBox.replaceChildren(
+        h('div', { class: 'tiny muted', style: { margin: '0 4px 8px' } }, 'הסכומים הם החלק שלך בכל קטגוריה. הסכום הכולל בבנק לא משתנה.'),
+        ...splits.map((s, i) => {
+          const cs = select(catOptions(state, { includeNone: false }), s.categoryId, { style: { minHeight: '40px' } });
+          if (!s.categoryId) { s.categoryId = cs.value; }
+          cs.addEventListener('change', () => { s.categoryId = cs.value; });
+          const am = amountInput({ value: s.amount ?? '', style: { maxWidth: '110px', minHeight: '40px', textAlign: 'center' } });
+          am.addEventListener('input', () => { s.amount = am.value; info.textContent = remain(); });
+          return h('div', { class: 'flex', style: { marginBottom: '8px' } }, cs, am, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'הסרה', onclick: () => { splits.splice(i, 1); if (splits.length === 1) splits = []; drawSplits(); } }, '×'));
+        }),
+        h('div', { class: 'between' }, h('button', { type: 'button', class: 'btn small ghost', onclick: () => { splits.push({ categoryId: '', amount: Math.max(0, left) || '' }); drawSplits(); } }, '+ עוד חלק'), info));
+      info.textContent = remain();
+    };
+    const info = h('span', { class: 'tiny muted' });
+    const remain = () => { const sum = splits.reduce((a, s) => a + (num(s.amount) || 0), 0); const l = Math.round((target() - sum) * 100) / 100; return l === 0 ? 'מאוזן ✓' : l > 0 ? `נותרו ${fmtMoney(l, { decimals: true })} לחלוקה` : `חריגה של ${fmtMoney(-l, { decimals: true })}`; };
+    drawSplits();
     const creditBox = h('div', null, field('מספר תשלומים', inst), field('מועד חיוב (אם ידוע)', chargeDate));
     function updateCredit() { creditBox.hidden = methodType(state, methodId) !== 'credit'; }
     setMethod(methodId);
@@ -91,6 +115,14 @@ export function quickAdd(existing = null, preset = {}) {
         chargeDate: chargeDate.value || null, personalShare: sh,
       };
       if (methodType(state, methodId) !== 'credit') { out.installments = 1; out.chargeDate = null; }
+      if (splits.length) {
+        const parts = splits.map((s) => ({ categoryId: s.categoryId, amount: num(s.amount) })).filter((s) => s.categoryId && s.amount);
+        const sum = parts.reduce((x, s) => x + s.amount, 0);
+        const tgt = sh != null && !Number.isNaN(sh) ? sh : a;
+        if (parts.length < 2) { err.textContent = 'בפיצול צריך לפחות שתי קטגוריות עם סכום'; err.hidden = false; return; }
+        if (Math.abs(sum - tgt) > 0.01) { err.textContent = `סכומי הפיצול (${fmtMoney(sum, { decimals: true })}) צריכים להיות שווים ל־${fmtMoney(tgt, { decimals: true })}`; err.hidden = false; return; }
+        out.splits = parts; out.categoryId = parts[0].categoryId;
+      } else out.splits = null;
       out.needsReview = false; // a manual save means the user checked it
       const saved = await store.put('transactions', out, { logText: existing ? `עסקה עודכנה: ${out.merchant || fmtMoney(a)}` : null });
       if (recurring.checked && !existing) {
@@ -116,6 +148,7 @@ export function quickAdd(existing = null, preset = {}) {
         field('תאריך', date),
         field('סוג תנועה', kindSel, 'העברות, חיסכון ומתנות לא נספרים כהכנסה או כהוצאה תקציבית.'),
         field('החלק האישי שלי (בהוצאה משותפת)', share),
+        h('div', { class: 'field' }, h('span', null, 'פיצול בין קטגוריות'), splitBox),
         field('הערה', note),
         existing ? null : h('label', { class: 'check' }, recurring, h('span', null, 'זו הוצאה חוזרת (כל חודש)'))),
       h('div', { class: 'btn-row mt' }, h('button', { class: 'btn', type: 'submit' }, 'שמירה'), del));

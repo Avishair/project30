@@ -1,5 +1,5 @@
 // PROJECT 30 service worker — generated. Caches the app shell only; never caches API calls or data.
-const VERSION = 'p30-84fea1ff06';
+const VERSION = 'p30-c861c7a110';
 const SHELL = [
   "./",
   "./config.js",
@@ -13,13 +13,16 @@ const SHELL = [
   "./js/core/dates.js",
   "./js/core/finance.js",
   "./js/core/importer.js",
+  "./js/core/insights.js",
   "./js/core/model.js",
   "./js/data/backup.js",
   "./js/data/crypto.js",
   "./js/data/db.js",
   "./js/data/store.js",
   "./js/data/sync.js",
+  "./js/screens/career.js",
   "./js/screens/common.js",
+  "./js/screens/dashboard.js",
   "./js/screens/finance.js",
   "./js/screens/goaldoc.js",
   "./js/screens/goals.js",
@@ -29,6 +32,8 @@ const SHELL = [
   "./js/screens/more.js",
   "./js/screens/quickadd.js",
   "./js/screens/smart.js",
+  "./js/screens/suggestions.js",
+  "./js/screens/tasks.js",
   "./js/ui.js",
   "./manifest.webmanifest"
 ];

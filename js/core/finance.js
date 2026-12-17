@@ -77,8 +77,15 @@ export function weekOf(iso, weekStart = 0) {
 // Returns how a transaction is distributed over budget cycles.
 export function budgetSlices(tx, startDay = 5) {
   const k = KINDS[tx.kind];
-  if (!k || k.budget === 0 || !tx.categoryId) return [];
+  if (!k || k.budget === 0) return [];
   const sign = k.budget;
+  // Split transactions: each part goes to its own category (amounts are the personal parts).
+  if (Array.isArray(tx.splits) && tx.splits.length) {
+    const d = tx.installmentNo ? (tx.chargeDate || tx.date) : tx.date;
+    const ck = cycleOf(d, startDay).key;
+    return tx.splits.filter((s) => s.categoryId && Number(s.amount)).map((s) => ({ cycleKey: ck, date: d, categoryId: s.categoryId, amount: r2(sign * Number(s.amount)) }));
+  }
+  if (!tx.categoryId) return [];
   const amt = personalAmount(tx);
   const n = Math.max(1, Number(tx.installments) || 1);
   // Imported installment rows already represent one installment: book by charge date.
@@ -159,7 +166,7 @@ export function budgetSummary(state, today) {
   let uncategorised = 0;
   for (const tx of state.transactions || []) {
     const k = KINDS[tx.kind];
-    if (k && k.budget === 1 && !tx.categoryId && cycleOf(tx.date, sd).key === cyc.key) uncategorised += personalAmount(tx);
+    if (k && k.budget === 1 && !tx.categoryId && !(tx.splits && tx.splits.length) && cycleOf(tx.date, sd).key === cyc.key) uncategorised += personalAmount(tx);
   }
   const sum = (f) => r2(rows.reduce((a, r) => a + f(r), 0));
   const totalPlanned = sum((r) => r.planned);

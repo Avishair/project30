@@ -16,7 +16,7 @@ export async function learn(items) {
   const addedRules = [];
   const changedRules = [];
   const byMerchant = new Map();
-  for (const t of items) if (t.categoryId && meaningful(t.merchant) && budgetKind(t)) byMerchant.set(normMerchant(t.merchant), t);
+  for (const t of items) if (t.categoryId && !(t.splits && t.splits.length) && meaningful(t.merchant) && budgetKind(t)) byMerchant.set(normMerchant(t.merchant), t);
   for (const [, t] of byMerchant) {
     const hit = classify(text(t), t.amount, rules);
     const rule = hit && rules.find((r) => r.id === hit.ruleId);

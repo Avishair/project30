@@ -7,7 +7,7 @@ import { h, icon, toast, openSheet, closeAllSheets, field, input, relTime } from
 import { quickAdd } from './screens/quickadd.js';
 import { routes } from './screens/index.js';
 
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.3.2';
 const root = document.getElementById('app');
 
 // ---------- Boot ----------
@@ -220,7 +220,8 @@ export function render() {
   if (s.demoActive) main.append(h('div', { class: 'banner-demo' }, h('span', { class: 'pill amber' }, 'מוצגים נתוני ניסיון — אפשר למחוק אותם בהגדרות')));
   try { main.append(route.render(params)); }
   catch (e) { console.error(e); main.append(h('div', { class: 'card glass' }, h('div', { class: 'notice red' }, 'שגיאה בהצגת המסך: ' + e.message))); }
-  const top = path.split('/')[1] || 'home';
+  let top = path.split('/')[1] || 'home';
+  if (top === 'tasks' || top === 'career' || top === 'suggest') top = 'goals';
   const tab = (href, name, label, ic) => h('a', { href, 'aria-current': top === name ? 'page' : null }, icon(ic, 22), h('span', null, label));
   const navTabs = [
     tab('#/home', 'home', 'ראשי', 'home'),
@@ -231,15 +232,18 @@ export function render() {
   ];
   const tabbar = h('nav', { class: 'tabbar', 'aria-label': 'ניווט ראשי' }, navTabs);
   const side = (href, label, ic, sub) => hidden.has(href) ? null : h('a', { href, class: sub ? 'subnav' : null, 'aria-current': path === href.slice(1) || (!sub && top === href.slice(2) && !SUBS.some(([hh]) => hh.slice(1) === path)) ? 'page' : null }, ic ? icon(ic, 20) : null, label);
-  const SUBS = [['#/goals/doc'], ['#/fin/budget'], ['#/fin/tx'], ['#/fin/flow'], ['#/fin/commit'], ['#/fin/import'], ['#/fin/afford']];
+  const SUBS = [['#/suggest'], ['#/fin/dash'], ['#/goals/doc'], ['#/tasks'], ['#/career'], ['#/fin/budget'], ['#/fin/tx'], ['#/fin/flow'], ['#/fin/commit'], ['#/fin/import'], ['#/fin/afford']];
   const sidebar = h('nav', { class: 'sidebar glass', 'aria-label': 'ניווט' },
     h('div', { class: 'brand' }, s.appName || 'PROJECT 30'),
     h('button', { class: 'btn', type: 'button', onclick: () => quickAdd() }, icon('plus', 18), 'הוספת הוצאה'),
     side('#/home', 'ראשי', 'home'),
     side('#/fin', 'כספים', 'wallet'),
-    side('#/fin/budget', 'תקציב', null, true), side('#/fin/tx', 'עסקאות', null, true), side('#/fin/flow', 'תזרים', null, true),
+    side('#/fin/dash', 'לוח הוצאות', null, true), side('#/fin/budget', 'תקציב', null, true), side('#/fin/tx', 'עסקאות', null, true), side('#/fin/flow', 'תזרים', null, true),
     side('#/fin/commit', 'התחייבויות', null, true), side('#/fin/afford', 'בדיקת רכישה', null, true), side('#/fin/import', 'ייבוא', null, true),
     side('#/goals', 'מטרות', 'target'),
+    side('#/tasks', 'משימות', null, true),
+    side('#/career', 'קריירה', null, true),
+    side('#/suggest', 'המלצות', null, true),
     side('#/goals/doc', 'מסמך המטרות', null, true),
     side('#/more', 'עוד', 'more'),
     h('div', { class: 'spacer' }),
