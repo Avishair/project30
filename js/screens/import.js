@@ -98,7 +98,7 @@ export function renderImport() {
           h('div', { class: 'meta' }, fmtDate(c.tx.date, { year: true }), c.tx.installmentNo ? ` · תשלום ${c.tx.installmentNo}/${c.tx.installments}` : '', c.tx.bankIncluded ? ' · כלול ביתרה שהוזנה' : '',
             c.duplicateOf ? h('span', { class: 'pill red', style: { marginInlineStart: '6px' } }, 'כפילות אפשרית') : null,
             c.match ? h('span', { class: 'pill blue', style: { marginInlineStart: '6px' } }, c.match.confidence === 'high' ? 'תואם להזנה ידנית' : 'אולי הוזנה ידנית') : null,
-            c.tx.needsReview ? h('span', { class: 'pill amber', style: { marginInlineStart: '6px' } }, 'לבדיקה') : null),
+            c.tx.needsReview && c.action !== 'merge' ? h('span', { class: 'pill amber', style: { marginInlineStart: '6px' } }, 'לבדיקה') : null),
           h('div', { class: 'grid2', style: { marginTop: '8px', gap: '8px' } }, ks, cs, matchCtl)),
         h('div', { class: 'end' }, money(c.tx.amount, { decimals: true })));
     }));
