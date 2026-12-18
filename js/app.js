@@ -336,6 +336,7 @@ export function render(force = false) {
   catch (e) { console.error(e); main.append(h('div', { class: 'card glass' }, h('div', { class: 'notice red' }, 'שגיאה בהצגת המסך: ' + e.message))); }
   const seg1 = path.split('/')[1] || 'home';
   const top = seg1 === 'fin' ? 'fin' : seg1 === 'tasks' ? 'tasks' : ['goals', 'career', 'suggest'].includes(seg1) ? 'goals' : seg1 === 'home' ? 'home' : 'other';
+  document.body.dataset.top = top;
   const AREAS = [['#/home', 'home', 'בית', 'home'], ['#/fin', 'fin', 'כסף', 'card'], ['#/tasks', 'tasks', 'משימות', 'checklist'], ['#/goals', 'goals', 'מטרות', 'target']];
   const cur = (name) => (top === name ? 'page' : null);
   const privacyBtn = () => h('button', { class: 'tool', type: 'button', 'aria-pressed': String(privacyOn()), 'aria-label': privacyOn() ? 'מצב פרטיות פעיל: הצגת המידע' : 'מצב פרטיות: הסתרת מידע אישי', onclick: () => { togglePrivacy(); render(true); } }, icon(privacyOn() ? 'eyeOff' : 'eye', 24));

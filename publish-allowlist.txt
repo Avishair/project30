@@ -5,6 +5,7 @@ assets/botanical/home.png
 assets/botanical/menu.png
 assets/botanical/purchase.png
 assets/botanical/success.png
+assets/botanical/tasks.png
 config.js
 css/app.css
 fonts/OFL-Heebo.txt

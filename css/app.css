@@ -694,3 +694,94 @@ body.privacy .fin .amount { display: block; min-width: 0; }
 body.privacy[data-pv-scope="content"] .main :is(.erow-t, .erow-v, .cmp-v, .v-detail) { visibility: hidden; position: relative; }
 body.privacy[data-pv-scope="content"] .main :is(.erow-t, .erow-v, .cmp-v, .v-detail)::after { content: ''; visibility: visible; position: absolute; right: 0; left: 20%; top: 50%; height: var(--skel-line); max-height: 16px; transform: translateY(-50%); border-radius: 99px; background: var(--skel); }
 body.privacy[data-pv-scope="content"] .main .link-row .erow-t { visibility: visible; } body.privacy[data-pv-scope="content"] .main .link-row .erow-t::after { display: none; }
+
+/* stage B refinements */
+.page-head.with-cta { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.head-cta { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 99px; background: var(--grad-action); color: #fff; text-decoration: none; font-weight: 700; font-size: 15px; }
+.head-cta svg { color: #fff; }
+.cycle-tag { display: inline-block; font-size: 13px; font-weight: 600; color: var(--text); background: rgba(255, 255, 255, .6); border-radius: 99px; padding: 4px 12px; margin-bottom: 10px; }
+.cmp.focus { position: relative; }
+.cmp.focus::before { content: ''; position: absolute; right: -14px; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: var(--blue); }
+.cmp.focus .cmp-l::after { content: ' · המחזור הרלוונטי'; font-weight: 400; font-size: 13px; color: var(--blue); }
+@media (max-width: 420px) { .cmp.focus::before { right: -10px; } }
+/* privacy: any element the screens mark as personal (.pv) */
+body.privacy[data-pv-scope="content"] .pv { visibility: hidden; position: relative; display: inline-block; min-width: 4em; }
+body.privacy[data-pv-scope="content"] .pv::after { content: ''; visibility: visible; position: absolute; right: 0; left: 0; top: 50%; height: var(--skel-line); max-height: 16px; min-height: 8px; transform: translateY(-50%); border-radius: 99px; background: var(--skel); }
+body.privacy[data-pv-scope="content"] div.pv, body.privacy[data-pv-scope="content"] p.pv { display: block; }
+
+/* ================= v3 stage C: tasks, goals, career ================= */
+.kicker { font-size: 15px; color: var(--text-2); }
+/* tasks: tall slim figure beside the title */
+.task-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.task-fig { flex: 0 0 38px; margin-bottom: -6px; }
+.view-pills { margin: 4px 0 0; padding-bottom: 22px; border-bottom: 1px solid var(--divider); }
+.tsec { margin-top: 28px; }
+.trows { border-top: 1px solid var(--divider); margin-top: 6px; }
+.trow { display: flex; align-items: flex-start; gap: 16px; padding: 18px 0; border-bottom: 1px solid var(--divider); }
+.tcheck { flex: none; width: 44px; height: 44px; margin: -8px -6px -8px 0; display: grid; place-items: center; background: none; border: 0; padding: 0; cursor: pointer; }
+.tc-ring { width: 30px; height: 30px; border-radius: 50%; border: 1.6px solid #9EA2AB; display: grid; place-items: center; color: transparent; transition: background 160ms ease, border-color 160ms ease, transform 120ms ease; }
+.tcheck:hover .tc-ring { border-color: var(--blue); }
+.tcheck:active .tc-ring { transform: scale(.94); }
+.trow.done .tc-ring, .trow.completing .tc-ring { background: var(--blue); border-color: var(--blue); color: #fff; }
+.trow.completing .tc-ring svg { stroke-dasharray: 22; stroke-dashoffset: 22; animation: p30-check 260ms 60ms ease-out forwards; }
+.trow.completing .ttitle { color: var(--text-2); transition: color 200ms ease; }
+@keyframes p30-check { to { stroke-dashoffset: 0; } }
+.tbody { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; background: none; border: 0; padding: 0; text-align: right; cursor: pointer; color: var(--text); font: inherit; }
+.ttitle { font-size: 18px; font-weight: 700; line-height: 1.3; }
+.trow.done .ttitle { color: var(--text-2); text-decoration: line-through; font-weight: 500; }
+.tmeta { font-size: 14px; color: var(--text-2); }
+.tmeta .neg, .tmeta.neg { color: var(--red); }
+.tpri { flex: none; padding-top: 10px; } .tpri i { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
+.add-row { display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 26px; min-height: 52px; background: none; border: 0; padding: 0; color: var(--blue); font: inherit; font-size: 20px; font-weight: 700; cursor: pointer; }
+.quiet-links { display: flex; gap: 24px; margin-top: 28px; font-size: 15px; }
+.tasks-page .fin-meta2 { margin-top: 12px; }
+/* home agenda uses the same rows */
+.home .trow:first-child { border-top: 1px solid var(--divider); }
+@media (min-width: 960px) {
+  .task-fig { flex-basis: 54px; }
+  .tasks-page.wide .tsecs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 72px; }
+  .tasks-page.wide .add-row { max-width: calc(50% - 36px); }
+}
+/* goals: one goal in focus with the large figure, then the agenda */
+.gfocus { display: grid; grid-template-columns: minmax(0, 1fr) clamp(110px, 38%, 230px); gap: 8px 20px; align-items: center; padding: 8px 0 28px; border-bottom: 1px solid var(--divider); margin-top: 18px; }
+.gf-name { display: block; background: none; border: 0; padding: 0; margin-top: 8px; font: inherit; font-size: clamp(28px, 8.6vw, 40px); font-weight: 700; line-height: 1.1; color: var(--text); text-align: right; cursor: pointer; }
+.gf-val { font-size: clamp(40px, 13vw, 64px); font-weight: 700; color: var(--blue); line-height: 1.05; letter-spacing: -.02em; margin-top: 10px; white-space: nowrap; }
+.gf-fig { grid-row: 1; grid-column: 2; }
+.gf-bar, .gf-steps { grid-column: 1 / -1; }
+.gf-bar .gbar { height: 10px; margin: 18px 0 10px; }
+.gbar span { transition: width 600ms cubic-bezier(.2,.75,.2,1); }
+.gf-steps { margin-top: 18px; } .gf-steps .fin-label { margin-bottom: 4px; }
+.gf-steps .trow { padding: 14px 0; } .gf-steps .ttitle { font-size: 16px; }
+.grows { border-top: 1px solid var(--divider); }
+.grow-row { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--divider); color: var(--text-2); }
+.gr-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 20px 0; background: none; border: 0; text-align: right; cursor: pointer; font: inherit; color: var(--text); }
+.gr-kicker { font-size: 13px; color: var(--text-2); }
+.gr-name { font-size: clamp(22px, 6.4vw, 26px); font-weight: 700; line-height: 1.15; }
+.gr-sub { font-size: 15px; color: var(--text-2); }
+.gr-order { display: flex; gap: 2px; }
+.icon-btn.quiet { background: transparent; border: 0; box-shadow: none; color: var(--text-2); }
+.small-pills .pill-btn { min-height: 36px; padding: 0 14px; font-size: 14px; }
+.add-goal { display: inline-flex; align-items: center; gap: 6px; font-size: 16px; padding-bottom: 6px; }
+@media (min-width: 960px) {
+  .goals-page.wide .mtop { margin-top: 24px; }
+  .goals-page.wide .gfocus { margin-top: 0; grid-template-columns: minmax(0, 1fr) 240px; }
+  .goals-page.wide .hsec { margin-top: 0; }
+}
+@media (max-width: 360px) { .gfocus { grid-template-columns: 1fr; } .gf-fig { grid-row: auto; grid-column: 1; max-width: 140px; } }
+@media (prefers-reduced-motion: reduce) { .tc-ring, .gbar span, .trow.completing .ttitle { transition: none !important; } .trow.completing .tc-ring svg { animation: none !important; stroke-dashoffset: 0; } }
+
+/* goals area screens without their own reference (career, recommendations, goals document):
+   the same editorial language - open sections with dividers instead of glass cards. */
+body[data-top="goals"] .main .card.glass, body[data-top="tasks"] .main .card.glass {
+  background: transparent; border: 0; border-top: 1px solid var(--divider); border-radius: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; padding: 22px 0; margin: 0; }
+body[data-top="goals"] .main .card.glass.list, body[data-top="tasks"] .main .card.glass.list { padding: 0; }
+body[data-top="goals"] .main .card.glass .row { padding: 16px 0; border-bottom: 1px solid var(--divider); background: transparent; }
+body[data-top="goals"] .main .card.glass h2 { font-size: clamp(20px, 5.6vw, 24px); font-weight: 700; margin: 0 0 12px; }
+body[data-top="goals"] .main .topbar h1 { font-size: clamp(34px, 10vw, 44px); font-weight: 700; }
+body[data-top="goals"] .main .section-title { font-size: clamp(20px, 5.6vw, 24px); font-weight: 700; margin-top: 30px; }
+body[data-top="goals"] .main .seg { background: transparent; border: 0; padding: 0; gap: 10px; flex-wrap: wrap; box-shadow: none; }
+body[data-top="goals"] .main .seg button { flex: 0 0 auto; min-height: 40px; padding: 0 18px; border-radius: 99px; border: 1px solid var(--divider); background: transparent; box-shadow: none; font-size: 15px; }
+body[data-top="goals"] .main .seg button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 700; }
+body[data-top="goals"] .main .card .pill { background: transparent; border: 1px solid var(--divider); color: var(--text-2); font-weight: 500; }
+/* privacy for the new rows */
+body.privacy[data-pv-scope="content"] :is(.gr-name, .gr-sub, .gf-name, .ttitle) { display: block; }

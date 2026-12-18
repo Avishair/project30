@@ -1,7 +1,7 @@
 // Dynamic goals: every goal is an editable object (no hard-coded content).
 import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
-import { h, topbar, field, input, amountInput, select, seg, openSheet, toast, num, progress, fmtMoney, fmtDate, empty, icon, confirmDialog } from '../ui.js';
+import { h, topbar, field, input, amountInput, select, seg, openSheet, toast, num, progress, fmtMoney, fmtDate, empty, icon, confirmDialog, plant } from '../ui.js';
 import { S, today } from './common.js';
 import { uid } from '../core/model.js';
 import { goalsTabs } from './goaldoc.js';
@@ -20,35 +20,64 @@ export function renderGoals(params) {
     [ordered[i], ordered[j]] = [ordered[j], ordered[i]];
     await store.putMany('goals', ordered.map((x, k) => ({ ...x, priority: k + 1 })), { logText: `סדר העדיפויות שונה: ${g.name}` });
   }
-  const card = (g) => {
+  const isMoney = (g) => g.unit === 'money' || ['emergency_fund', 'net_salary', 'gross_salary', 'overdraft'].includes(g.metricSource);
+  const fmtV = (g, v) => (v == null ? '-' : isMoney(g) ? fmtMoney(v) : String(v));
+  const nextMs = (g) => (g.milestones || []).filter((x) => !x.done).sort((a, b) => ((a.date || '9') < (b.date || '9') ? -1 : 1))[0];
+  const wide = matchMedia('(min-width: 960px)').matches;
+  // v3: one goal in focus (the top priority), then the rest "on the agenda".
+  const focusGoal = show === 'archived' ? null : goals.find((g) => g.status === 'active') || null;
+  const focus = (g) => {
     const m = F.goalMetric(g, state, t);
     const ms = g.milestones || [];
     const done = ms.filter((x) => x.done).length;
-    const next = ms.filter((x) => !x.done).sort((a, b) => ((a.date || '9') < (b.date || '9') ? -1 : 1))[0];
-    const fmtV = (v) => (g.unit === 'money' || ['emergency_fund', 'net_salary', 'gross_salary', 'overdraft'].includes(g.metricSource) ? fmtMoney(v) : v == null ? '-' : String(v));
-    return h('section', { class: 'card glass' },
-      h('div', { class: 'between' },
-        h('button', { style: { background: 'none', border: 0, padding: 0, textAlign: 'right', cursor: 'pointer', flex: 1, minWidth: 0 }, onclick: () => goalSheet(g) },
-          h('div', { class: 'tiny muted' }, `עדיפות ${g.priority || '-'}${g.category ? ' · ' + g.category : ''}${g.status !== 'active' ? ' · ' + STATUS[g.status] : ''}${g.quarter ? ' · ' + g.quarter : ''}`),
-          h('div', { class: 'mid', style: { fontSize: '20px', marginTop: '2px' } }, g.name)),
-        g.status === 'active' || g.status === 'paused' ? h('div', { class: 'flex', style: { gap: '4px' } },
-          h('button', { class: 'icon-btn', 'aria-label': 'העלאת עדיפות', onclick: () => move(g, -1) }, icon('up', 18)),
-          h('button', { class: 'icon-btn', 'aria-label': 'הורדת עדיפות', onclick: () => move(g, 1) }, icon('down', 18))) : null),
-      g.why ? h('p', { class: 'small muted', style: { margin: '8px 0 0' } }, g.why) : null,
-      m.pct != null ? h('div', { class: 'mt' }, h('div', { class: 'between small' }, h('span', { class: 'muted' }, g.metricLabel || F.METRIC_SOURCES[g.metricSource]), h('span', null, `${fmtV(m.current)} / ${fmtV(m.target)} · ${Math.round(m.pct * 100)}%`)), progress(m.pct, 'green'))
-        : h('div', { class: 'tiny muted mt' }, g.metricSource === 'none' || !g.metricSource ? 'מטרה איכותית - ההתקדמות נמדדת באבני הדרך' : 'אין עדיין ערך נוכחי או יעד מספרי'),
-      ms.length ? h('div', { class: 'mt' }, h('div', { class: 'between small' }, h('span', { class: 'muted' }, 'אבני דרך ומשימות'), h('span', null, `${done}/${ms.length}`)), progress(done / ms.length, 'blue'),
-        h('div', { class: 'stack mt' }, ms.slice().sort((a, b) => (a.done - b.done) || ((a.date || '9') < (b.date || '9') ? -1 : 1)).slice(0, 6).map((x) =>
-          h('label', { class: 'check', style: { minHeight: '36px' } }, h('input', { type: 'checkbox', checked: !!x.done, onchange: (e) => toggleMs(g, x.id, e.target.checked) }),
-            h('span', { class: `small ${x.done ? 'muted' : ''}`, style: { textDecoration: x.done ? 'line-through' : 'none' } }, x.title, x.date ? h('span', { class: x.date < t && !x.done ? 'neg' : 'muted' }, ` · ${fmtDate(x.date)}`) : null)))),
-        ms.length > 6 ? h('button', { class: 'btn small ghost', onclick: () => goalSheet(g) }, `עוד ${ms.length - 6}…`) : null) : null,
-      g.targetDate ? h('div', { class: 'tiny muted mt' }, `תאריך יעד: ${fmtDate(g.targetDate, { year: true })}`) : null);
+    const open = ms.filter((x) => !x.done).sort((a, b) => ((a.date || '9') < (b.date || '9') ? -1 : 1)).slice(0, 3);
+    const pct = m.pct != null ? Math.round(m.pct * 100) : ms.length ? Math.round((done / ms.length) * 100) : null;
+    return h('section', { class: 'gfocus' },
+      h('div', { class: 'gf-text' },
+        h('div', { class: 'fin-label' }, 'במיקוד'),
+        h('button', { class: 'gf-name pv', type: 'button', onclick: () => goalSheet(g) }, g.name),
+        m.pct != null
+          ? [h('div', { class: `gf-val ${isMoney(g) ? 'money' : 'num'}` }, h('bdi', null, fmtV(g, m.current))), h('div', { class: 'fin-meta2' }, 'מתוך ', h('span', { class: isMoney(g) ? 'money' : 'num' }, h('bdi', null, fmtV(g, m.target))))]
+          : ms.length ? [h('div', { class: 'gf-val num' }, `${done}/${ms.length}`), h('div', { class: 'fin-meta2' }, 'אבני דרך הושלמו')]
+            : h('div', { class: 'fin-meta2' }, g.metricSource === 'none' || !g.metricSource ? 'מטרה איכותית. ההתקדמות נמדדת באבני הדרך.' : 'אין עדיין ערך נוכחי או יעד מספרי')),
+      h('div', { class: 'gf-fig' }, plant('goals', { motion: 'enter' })),
+      pct != null ? h('div', { class: 'gf-bar' },
+        h('div', { class: 'gbar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct), 'aria-label': m.pct != null ? 'התקדמות מול היעד' : 'אבני דרך שהושלמו' }, h('span', { style: { width: `${pct}%` } })),
+        h('div', { class: 'between' }, h('span', { class: 'fin-meta2' }, m.pct != null ? `${pct}% מהיעד` : `${pct}% מאבני הדרך`), h('button', { class: 'link', type: 'button', onclick: () => goalSheet(g) }, 'למטרה'))) : h('div', { class: 'gf-bar' }, h('button', { class: 'link', type: 'button', onclick: () => goalSheet(g) }, 'למטרה')),
+      open.length ? h('div', { class: 'gf-steps' }, h('div', { class: 'fin-label' }, 'הצעדים הבאים'),
+        open.map((x) => h('div', { class: 'trow' },
+          h('button', { class: 'tcheck', type: 'button', role: 'checkbox', 'aria-checked': 'false', 'aria-label': 'סימון אבן הדרך כבוצעה', onclick: async (e) => {
+            const r = e.currentTarget.closest('.trow'); r.classList.add('completing');
+            try { await toggleMs(g, x.id, true); toast('אבן הדרך הושלמה', { plant: 'success', action: 'ביטול', onAction: () => toggleMs(g, x.id, false) }); } catch (ex) { r.classList.remove('completing'); toast(ex.message); }
+          } }, h('span', { class: 'tc-ring', 'aria-hidden': 'true' }, icon('check', 14))),
+          h('div', { class: 'tbody' }, h('span', { class: 'ttitle pv' }, x.title), x.date ? h('span', { class: `tmeta${x.date < t ? ' neg' : ''}` }, fmtDate(x.date)) : null)))) : null);
   };
-  return h('div', null, topbar('המטרות שלי', { sub: `${store.settings().targetYear || ''}`, actions: [h('button', { class: 'btn small primary', onclick: () => goalSheet(null) }, 'מטרה חדשה')] }),
-    goalsTabs('goals'),
-    h('div', { class: 'mb' }, seg([['active', 'פעילות'], ['all', 'הכול'], ['archived', 'ארכיון']], show, (v) => { location.hash = `#/goals?show=${v}`; })),
-    goals.length ? goals.map(card) : empty(show === 'archived' ? 'אין מטרות בארכיון.' : 'עוד לא הוגדרו מטרות. אפשר להוסיף ידנית או לייבא מקובץ נתוני הפתיחה.', h('button', { class: 'btn', onclick: () => goalSheet(null) }, 'מטרה חדשה')),
-    h('p', { class: 'tiny muted mt' }, 'אחוזי התקדמות מוצגים רק למטרות שאפשר למדוד במספר. קרן הביטחון מחושבת לפי כסף שנצבר בפועל.'));
+  const row = (g) => {
+    const n = nextMs(g);
+    const active = g.status === 'active' || g.status === 'paused';
+    return h('div', { class: 'grow-row' },
+      h('button', { class: 'gr-main', type: 'button', onclick: () => goalSheet(g) },
+        h('span', { class: 'gr-kicker' }, [g.category, g.status !== 'active' ? STATUS[g.status] : null, g.quarter].filter(Boolean).join(' · ') || `עדיפות ${g.priority || '-'}`),
+        h('span', { class: 'gr-name pv' }, g.name),
+        h('span', { class: 'gr-sub pv' }, n ? `הצעד הבא: ${n.title}${n.date ? ` · ${fmtDate(n.date)}` : ''}` : g.why || '')),
+      active ? h('span', { class: 'gr-order' },
+        h('button', { class: 'icon-btn quiet', type: 'button', 'aria-label': 'העלאת עדיפות', onclick: () => move(g, -1) }, icon('up', 16)),
+        h('button', { class: 'icon-btn quiet', type: 'button', 'aria-label': 'הורדת עדיפות', onclick: () => move(g, 1) }, icon('down', 16))) : null,
+      icon('chevron', 18));
+  };
+  const rest = goals.filter((g) => g !== focusGoal);
+  const head = h('header', { class: 'page-head with-cta' },
+    h('div', { class: 'ph-text' }, h('h1', null, 'מטרות'), h('div', { class: 'fin-meta2' }, 'מה חשוב לך לקדם עכשיו?')),
+    h('button', { class: 'link add-goal', type: 'button', onclick: () => goalSheet(null) }, icon('plus', 20), 'מטרה חדשה'));
+  const filter = h('div', { class: 'pills small-pills', role: 'radiogroup', 'aria-label': 'אילו מטרות להציג' },
+    [['active', 'פעילות'], ['all', 'הכול'], ['archived', 'ארכיון']].map(([v, l]) => h('button', { type: 'button', class: 'pill-btn', role: 'radio', 'aria-checked': String(show === v), onclick: () => { location.hash = `#/goals?show=${v}`; } }, l)));
+  const agenda = h('section', { class: 'hsec' },
+    h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title' }, show === 'archived' ? 'ארכיון' : 'על הפרק'), filter),
+    rest.length ? h('div', { class: 'grows' }, rest.map(row)) : h('p', { class: 'fin-note' }, show === 'archived' ? 'אין מטרות בארכיון.' : focusGoal ? 'אין מטרות נוספות כרגע.' : 'עוד לא הוגדרו מטרות. אפשר להוסיף ידנית או לייבא מקובץ נתוני הפתיחה.'));
+  const note = h('p', { class: 'fin-meta2 mt' }, 'אחוזי התקדמות מוצגים רק למטרות שאפשר למדוד במספר. קרן הביטחון מחושבת לפי כסף שנצבר בפועל.');
+  const top = [head, goalsTabs('goals')];
+  if (wide) return h('div', { class: 'goals-page wide' }, top, h('div', { class: 'mtop' }, focusGoal ? focus(focusGoal) : h('div'), h('div', null, agenda)), note);
+  return h('div', { class: 'goals-page' }, top, focusGoal ? focus(focusGoal) : null, agenda, note);
 }
 
 async function toggleMs(g, msId, done) {

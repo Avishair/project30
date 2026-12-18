@@ -3,7 +3,7 @@ import * as store from '../data/store.js';
 import { addDays, diffDays } from '../core/dates.js';
 import { cycleOf } from '../core/finance.js';
 import { saveFile } from '../data/backup.js';
-import { h, topbar, field, input, select, seg, openSheet, toast, empty, icon, fmtDate, confirmDialog } from '../ui.js';
+import { h, topbar, field, input, select, seg, openSheet, toast, empty, icon, fmtDate, confirmDialog, plant } from '../ui.js';
 import { today, goalTabs } from './common.js';
 import { uid } from '../core/model.js';
 
@@ -53,41 +53,85 @@ export async function toggleItem(it, done) {
     const milestones = (g.milestones || []).map((m) => (m.id === it.ref.id ? { ...m, done, doneAt: done ? Date.now() : null } : m));
     await store.put('goals', { ...g, milestones, history: [...(g.history || []), { at: Date.now(), text: `${done ? 'הושלם' : 'בוטל סימון'}: ${it.title}` }].slice(-200) }, { logText: `${done ? 'הושלמה' : 'נפתחה'} אבן דרך: ${it.title}` });
   }
-  if (done) toast('סומן כבוצע', { action: 'ביטול', onAction: () => toggleItem(it, false) });
+  if (done) toast(it.kind === 'milestone' ? 'אבן הדרך הושלמה' : 'המשימה הושלמה', { plant: 'success', detail: it.goalName ? h('span', { class: 'pv' }, it.goalName) : null, action: 'ביטול', onAction: () => toggleItem(it, false) });
 }
 
+// v3 row: a round check, the title, one quiet line of context. The check reacts at once;
+// the success message comes only after the save has really happened.
+const WD = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
+function when(date, t) {
+  if (!date) return 'ללא תאריך';
+  const d = diffDays(t, date);
+  if (d < 0) return `באיחור · ${fmtDate(date)}`;
+  if (d === 0) return 'היום';
+  if (d === 1) return 'מחר';
+  if (d < 7) return `יום ${WD[new Date(`${date}T12:00:00`).getDay()]}`;
+  return fmtDate(date, { year: diffDays(t, date) > 300 });
+}
 function row(it, t) {
   const late = it.date && it.date < t && !it.done;
-  const subs = it.subtasks?.length ? ` · ${it.subtasks.filter((s) => s.done).length}/${it.subtasks.length}` : '';
-  return h('div', { class: 'row', style: { alignItems: 'flex-start' } },
-    h('input', { type: 'checkbox', checked: it.done, 'aria-label': 'בוצע', style: { width: '22px', height: '22px', marginTop: '2px' }, onchange: (e) => toggleItem(it, e.target.checked) }),
-    h('button', { class: 'grow', style: { background: 'none', border: 0, padding: 0, textAlign: 'right', cursor: 'pointer', minWidth: 0 }, onclick: () => (it.kind === 'task' ? taskSheet(it.ref) : milestoneSheet(it)) },
-      h('div', { class: `title ${it.done ? 'muted' : ''}`, style: { textDecoration: it.done ? 'line-through' : 'none' } }, it.title),
-      h('div', { class: 'meta' }, [it.date ? (late ? `באיחור · ${fmtDate(it.date)}` : fmtDate(it.date, { year: true })) : 'ללא תאריך', it.goalName, it.kind === 'milestone' ? 'אבן דרך' : null, it.priority === 1 ? 'עדיפות גבוהה' : null].filter(Boolean).join(' · ') + subs)),
-    late ? h('span', { class: 'pill red' }, 'באיחור') : it.priority === 1 ? h('span', { class: 'pill amber' }, '!') : null);
+  const subs = it.subtasks?.length ? `${it.subtasks.filter((s) => s.done).length}/${it.subtasks.length} תתי-משימות` : null;
+  const el = h('div', { class: `trow${it.done ? ' done' : ''}${late ? ' late' : ''}` });
+  const check = h('button', { class: 'tcheck', type: 'button', role: 'checkbox', 'aria-checked': String(it.done), 'aria-label': it.done ? 'בוצע. לחיצה תפתח מחדש' : 'סימון כבוצע',
+    onclick: async () => {
+      const done = !it.done;
+      el.classList.toggle('completing', done); check.setAttribute('aria-checked', String(done));
+      try { await toggleItem(it, done); } catch (e) { el.classList.remove('completing'); check.setAttribute('aria-checked', String(it.done)); toast(e.message); }
+    } }, h('span', { class: 'tc-ring', 'aria-hidden': 'true' }, icon('check', 14)));
+  el.append(check,
+    h('button', { class: 'tbody', type: 'button', onclick: () => (it.kind === 'task' ? taskSheet(it.ref) : milestoneSheet(it)) },
+      h('span', { class: 'ttitle pv' }, it.title),
+      h('span', { class: 'tmeta' }, h('span', { class: late ? 'neg' : null }, when(it.date, t)),
+        it.goalName ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', { class: 'pv' }, it.goalName)] : null,
+        it.kind === 'milestone' ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), 'אבן דרך'] : null,
+        subs ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), subs] : null)),
+    it.priority === 1 && !it.done ? h('span', { class: 'tpri', title: 'עדיפות גבוהה' }, h('span', { class: 'sr-only' }, 'עדיפות גבוהה'), h('i', { 'aria-hidden': 'true' })) : null);
+  return el;
 }
 
+const MAIN_VIEWS = [['today', 'היום'], ['week', 'השבוע'], ['all', 'כל המשימות']];
+const MORE_VIEWS = [['month', 'החודש'], ['quarter', 'הרבעון'], ['overdue', 'באיחור'], ['goal', 'לפי מטרה'], ['done', 'הושלמו']];
 export function renderTasks(params) {
   if (params.view) view = params.view;
   const t = today();
   const items = allItems();
-  const list = items.filter((it) => inView(it, view, t)).sort((a, b) => (a.date || '9999') < (b.date || '9999') ? -1 : (a.date || '9999') > (b.date || '9999') ? 1 : a.priority - b.priority);
+  const sortFn = (a, b) => (a.date || '9999') < (b.date || '9999') ? -1 : (a.date || '9999') > (b.date || '9999') ? 1 : a.priority - b.priority;
+  const list = items.filter((it) => inView(it, view, t)).sort(sortFn);
   const overdue = items.filter((it) => inView(it, 'overdue', t)).length;
-  let body;
-  if (!list.length) body = empty(view === 'today' ? 'אין משימות להיום. אפשר לראות את השבוע או להוסיף משימה.' : 'אין משימות בתצוגה הזו.');
-  else if (view === 'goal') {
+  const go = (v) => { view = v; location.hash = `#/tasks?view=${v}`; };
+  const pill = ([v, l]) => h('button', { type: 'button', class: 'pill-btn', role: 'radio', 'aria-checked': String(view === v), onclick: () => go(v) }, l);
+  const more = select([['', 'עוד תצוגות…'], ...MORE_VIEWS], MORE_VIEWS.some(([v]) => v === view) ? view : '', { class: `pill-select${MORE_VIEWS.some(([v]) => v === view) ? ' on' : ''}`, 'aria-label': 'תצוגות נוספות' });
+  more.addEventListener('change', () => more.value && go(more.value));
+  const dateLine = new Date().toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' });
+  const head = h('header', { class: 'page-head task-head' },
+    h('div', { class: 'ph-text' }, h('div', { class: 'kicker' }, dateLine), h('h1', null, 'משימות'),
+      overdue ? h('div', { class: 'fin-meta2' }, h('a', { class: 'link', href: '#/tasks?view=overdue' }, `${overdue} באיחור`)) : null),
+    h('div', { class: 'task-fig' }, plant('tasks', { motion: 'enter' })));
+  const section = (title, arr, opts = {}) => h('section', { class: 'tsec' },
+    h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title' }, title), arr.length ? h('span', { class: 'fin-meta2' }, arr.length === 1 ? 'משימה אחת' : `${arr.length} משימות`) : null),
+    arr.length ? h('div', { class: 'trows' }, arr.map((it) => row(it, t))) : h('p', { class: 'fin-note' }, opts.empty || 'אין כאן משימות.'));
+  let sections;
+  if (view === 'today') {
+    const todayList = list;
+    const rest = items.filter((it) => !it.done && !it.cancelled && it.date && it.date > t && it.date <= addDays(t, 6)).sort(sortFn);
+    sections = [section('היום', todayList, { empty: 'אין משימות להיום.' }), rest.length ? section('המשך השבוע', rest) : null];
+  } else if (view === 'goal') {
     const groups = {};
     for (const it of list) (groups[it.goalName || 'ללא מטרה'] ||= []).push(it);
-    body = Object.entries(groups).map(([g, arr]) => [h('div', { class: 'section-title' }, `${g} (${arr.length})`), h('div', { class: 'card glass list', style: { padding: 0 } }, arr.map((it) => row(it, t)))]);
-  } else body = h('div', { class: 'card glass list', style: { padding: 0 } }, list.map((it) => row(it, t)));
-  return h('div', null,
-    topbar('משימות', { sub: overdue ? `${overdue} באיחור` : 'משימות ואבני דרך במקום אחד', actions: [h('button', { class: 'btn small primary', onclick: () => taskSheet(null) }, 'משימה חדשה')] }),
-    h('div', { class: 'mb' }, seg(VIEWS, view, (v) => { view = v; location.hash = `#/tasks?view=${v}`; })),
-    body,
-    h('div', { class: 'btn-row mt' },
-      h('a', { class: 'btn secondary', href: '#/settings/priorities' }, 'שלוש העדיפויות'),
-      h('button', { class: 'btn secondary', onclick: () => exportIcs() }, icon('calendar', 18), 'ייצוא ללוח השנה')),
-    h('p', { class: 'tiny muted mt' }, 'אבני הדרך של המטרות מופיעות כאן אוטומטית. סימון כאן מעדכן גם את המטרה.'));
+    sections = Object.keys(groups).length ? Object.entries(groups).map(([g, arr]) => section(h('span', { class: 'pv' }, g), arr)) : [section('לפי מטרה', [])];
+  } else {
+    const label = [...MAIN_VIEWS, ...MORE_VIEWS].find(([v]) => v === view)?.[1] || 'משימות';
+    sections = [section(label, list, { empty: 'אין משימות בתצוגה הזו.' })];
+  }
+  const wide = matchMedia('(min-width: 960px)').matches;
+  return h('div', { class: `tasks-page${wide ? ' wide' : ''}` }, head,
+    h('div', { class: 'pills view-pills', role: 'radiogroup', 'aria-label': 'תצוגה' }, MAIN_VIEWS.map(pill), more),
+    h('div', { class: 'tsecs' }, sections),
+    h('button', { class: 'add-row', type: 'button', onclick: () => taskSheet(null) }, h('span', null, 'הוספת משימה'), icon('plus', 24)),
+    h('div', { class: 'quiet-links' },
+      h('a', { class: 'link', href: '#/settings/priorities' }, 'שלוש העדיפויות'),
+      h('button', { class: 'link', type: 'button', onclick: () => exportIcs() }, 'ייצוא ללוח השנה')),
+    h('p', { class: 'fin-meta2' }, 'אבני הדרך של המטרות מופיעות כאן אוטומטית. סימון כאן מעדכן גם את המטרה.'));
 }
 
 export function taskSheet(t0, preset = {}) {

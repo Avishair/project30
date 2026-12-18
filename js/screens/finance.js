@@ -23,13 +23,17 @@ export function renderFinOverview() {
   const sep = (c) => h('span', { class: 'sep', 'aria-hidden': 'true' }, c);
 
   // v3 hierarchy: actual balance -> forecast to salary -> upcoming charges -> budget and details.
-  const head = h('header', { class: 'page-head' }, h('h1', null, 'כסף'),
-    h('div', { class: 'fin-meta2' }, h('span', { class: 'nw' }, `מחזור מ-${fmtDate(bs.cycle.start)} עד ${fmtDate(bs.cycle.end)}`), sep('·'), h('span', { class: 'nw' }, `יום ${day} מתוך ${bs.cycle.days}`), sep('/'), h('span', { class: 'nw' }, updated)));
+  const head = h('header', { class: 'page-head with-cta' }, h('div', { class: 'ph-text' }, h('h1', null, 'כסף'),
+    h('div', { class: 'fin-meta2' }, h('span', { class: 'nw' }, `מחזור מ-${fmtDate(bs.cycle.start)} עד ${fmtDate(bs.cycle.end)}`), sep('·'), h('span', { class: 'nw' }, `יום ${day} מתוך ${bs.cycle.days}`), sep('/'), h('span', { class: 'nw' }, updated))),
+    h('a', { class: 'head-cta p30-action', href: '#/fin/afford' }, icon('scale', 20), 'בדיקת רכישה'));
 
-  const balance = f.status === 'ok'
-    ? h('section', { class: 'bal' }, h('div', { class: 'fin-label' }, 'יתרת עו״ש'),
-        h('div', { class: 'bal-row' }, h('div', { class: 'bal-amt money' }, h('bdi', null, fmtMoney(f.balance))), h('button', { class: 'link', type: 'button', onclick: () => updateBalance() }, 'עדכון יתרה')))
-    : null;
+  const eb = f.status === 'ok' ? null : F.estimatedBalance(state, t);
+  const balNow = f.status === 'ok' ? f.balance : eb ? eb.balance : null;
+  const balance = h('section', { class: 'bal' }, h('div', { class: 'fin-label' }, 'יתרת עו״ש'),
+    h('div', { class: 'bal-row' },
+      balNow != null ? h('div', { class: 'bal-amt money' }, h('bdi', null, fmtMoney(balNow))) : h('div', { class: 'fin-missing' }, 'עדיין לא הוזנה יתרה.'),
+      h('button', { class: 'link', type: 'button', onclick: () => updateBalance() }, 'עדכון יתרה')),
+    eb ? h('div', { class: 'fin-meta2' }, `לפי העדכון מ-${fmtDate(isoOfInstant(eb.anchor.at, state.settings.timezone))}${eb.movementsSince ? ` ועוד ${eb.movementsSince} תנועות שנרשמו מאז` : ''}`) : null);
 
   let forecast;
   if (f.status === 'ok') {
@@ -60,7 +64,7 @@ export function renderFinOverview() {
     const over = L.spent > L.planned && L.planned > 0;
     return h('a', { class: 'lrow', href: '#/fin/budget' },
       h('div', { class: 'between' }, h('span', { class: 'erow-t' }, L.name), h('span', { class: 'nw' }, h('b', null, M(L.spent)), h('span', { class: 'muted' }, ' מתוך '), h('span', { class: 'muted' }, M(L.planned)))),
-      h('div', { class: 'fin-meta2' }, L.cats.length ? L.cats.slice(0, 4).join(', ') + (L.cats.length > 4 ? ' ועוד' : '') : L.desc, L.id === 'future' && L.spent === 0 && L.planned > 0 ? ' · טרם הופקד' : ''),
+      h('div', { class: 'fin-meta2 pv' }, L.cats.length ? L.cats.slice(0, 4).join(', ') + (L.cats.length > 4 ? ' ועוד' : '') : L.desc, L.id === 'future' && L.spent === 0 && L.planned > 0 ? ' · טרם הופקד' : ''),
       progress(pct, over ? 'red' : L.id === 'future' ? 'ink' : 'blue'));
   };
   const budget = h('section', { class: 'hsec' },
@@ -531,8 +535,9 @@ export function renderAfford() {
   const otherCat = select([['', 'אחר…'], ...catOptions(state, { includeNone: false }).filter(([id]) => !top.some((c) => c.id === id))], '', { class: 'pill-select', 'aria-label': 'קטגוריה אחרת' });
   const catPills = pills(top.map((c) => [c.id, c.name]), st.cat, (v) => { st.cat = v; otherCat.value = ''; otherCat.classList.remove('on'); run(); }, 'קטגוריה');
   otherCat.addEventListener('change', () => { if (otherCat.value) { st.cat = otherCat.value; catPills.redraw(null); otherCat.classList.add('on'); run(); } });
-  const methodOpts = [credit && [credit.id, 'אשראי'], debit && [debit.id, debit.type === 'bank' ? 'עו״ש' : 'דביט']].filter(Boolean);
-  const methodCtl = methodOpts.length >= 2
+  const methodOpts = state.methods.filter((m) => !m.archived).map((m) => [m.id, m.name]);
+  if (!methodOpts.some(([id]) => id === st.method)) st.method = methodOpts[0]?.[0];
+  const methodCtl = methodOpts.length >= 1
     ? pills(methodOpts, st.method, (v) => { st.method = v; instWrap.style.display = F.methodType(S(), v) === 'credit' ? '' : 'none'; run(); }, 'אמצעי תשלום')
     : select(methodOptions(state), st.method);
   if (methodCtl.tagName === 'SELECT') methodCtl.addEventListener('change', () => { st.method = methodCtl.value; run(); });
@@ -559,23 +564,29 @@ export function renderAfford() {
     const r = F.affordCheck(state2, t, { amount: a, categoryId: st.cat, date: st.date, methodId: st.method, installments: st.inst });
     const tone = r.tone === 'ok' ? 'ok' : r.tone === 'danger' ? 'danger' : r.tone === 'warn' ? 'warn' : 'info';
     const rows = [];
-    if (r.freeBefore != null) rows.push(cmp(`פנוי עד המשכורת${r.salary ? ` (${fmtDate(r.salary.date)})` : ''}`, M(r.freeBefore), M(r.freeAfter), r.freeBefore === r.freeAfter && r.hitsNextCycle ? 'החיוב יורד אחרי המשכורת' : null, r.freeAfter < 0 && r.freeBefore >= 0));
-    if (r.nextBefore && r.nextAfter && r.hitsNextCycle) rows.push(cmp(`פנוי במחזור הבא (${fmtDate(r.nextBefore.from)} עד ${fmtDate(r.nextBefore.to)})`, M(r.nextBefore.free), M(r.nextAfter.free), 'לפי המשכורת, החיובים הקבועים והאומדן, כולל חיוב הכרטיס', r.nextAfter.free < 0));
-    if (r.category) rows.push(cmp(`נותר בתקציב ${r.category.name}`, M(r.catLeftBefore), M(r.catLeftAfter), r.catLeftAfter < 0 ? 'חריגה מהתכנון' : null, r.catLeftAfter < 0));
+    const focus = (el, on) => { if (on) el.classList.add('focus'); return el; };
+    if (r.freeBefore != null) rows.push(focus(cmp(`פנוי עד המשכורת${r.salary ? ` (${fmtDate(r.salary.date)})` : ''}`, M(r.freeBefore), M(r.freeAfter), r.freeBefore === r.freeAfter && r.hitsNextCycle ? 'החיוב יורד אחרי המשכורת' : null, r.freeAfter < 0 && r.freeBefore >= 0), !(r.hitsNextCycle && r.nextAfter)));
+    if (r.nextBefore && r.nextAfter && r.hitsNextCycle) rows.push(focus(cmp(`פנוי במחזור הבא (${fmtDate(r.nextBefore.from)} עד ${fmtDate(r.nextBefore.to)})`, M(r.nextBefore.free), M(r.nextAfter.free), 'לפי המשכורת, החיובים הקבועים והאומדן, כולל חיוב הכרטיס', r.nextAfter.free < 0), true));
+    if (r.category) rows.push(cmp(['נותר בתקציב ', h('span', { class: 'pv' }, r.category.name)], M(r.catLeftBefore), M(r.catLeftAfter), r.catLeftAfter < 0 ? 'חריגה מהתכנון' : null, r.catLeftAfter < 0));
     if (r.charges.length) rows.push(cmp(r.charges.length > 1 ? `${r.charges.length} חיובים` : 'מתי יורד מהחשבון', '', r.charges.length > 1 ? [M(r.charges[0].amount), ` × ${r.charges.length}, החל מ-${fmtDate(r.charges[0].date)}`] : fmtDate(r.charges[0].date), r.methodType === 'credit' && r.bank?.creditTimingUnknown ? 'יום החיוב של הכרטיס לא הוגדר, ולכן הונח שהרכישה יורדת מיד.' : null));
     // The verdict shows the engine's own conclusion; the big number is what is left until salary after the purchase.
     if (!fig) fig = plant('purchase', { motion: 'enter' });
-    const big = r.freeAfter != null ? r.freeAfter : null;
+    // Lead with the cycle the charge actually lands in (a card purchase can hit the next cycle).
+    const next = r.hitsNextCycle && r.nextAfter;
+    const big = next ? r.nextAfter.free : r.freeAfter != null ? r.freeAfter : null;
+    const cycleTag = next ? `משפיע על המחזור הבא · ${fmtDate(r.nextBefore.from)} עד ${fmtDate(r.nextBefore.to)}` : r.salary ? `משפיע על המחזור הנוכחי · עד ${fmtDate(r.salary.date)}` : null;
+    const bigLabel = next ? 'במחזור הבא יישארו, אחרי הרכישה' : 'אחרי הרכישה יישארו עד המשכורת';
     result.replaceChildren(
       h('div', { class: `verdict3 ${tone}` },
         h('div', { class: 'v-text' },
-          h('div', { class: 'v-title' }, r.title),
-          big != null ? [h('div', { class: 'v-sub' }, 'אחרי הרכישה יישארו עד המשכורת'), h('div', { class: 'v-amt money' }, h('bdi', null, fmtMoney(big)))] : null,
+          cycleTag ? h('div', { class: 'cycle-tag' }, cycleTag) : null,
+          h('div', { class: 'v-title pv' }, r.title),
+          big != null ? [h('div', { class: 'v-sub' }, bigLabel), h('div', { class: 'v-amt money' }, h('bdi', null, fmtMoney(big)))] : null,
           r.detail ? h('p', { class: 'v-detail' }, r.detail) : null),
         h('div', { class: 'v-fig' }, fig)),
       rows.length ? h('div', { class: 'rows cmp-rows' }, rows) : null,
       r.rebalance ? h('div', { class: 'erow rebalance' },
-        h('span', { class: 'grow small' }, 'אפשר להעביר ', M(r.rebalance.amount), ` מ"${r.rebalance.fromName}" (נותרו `, M(r.rebalance.fromLeft), '). החיוני לא נפגע.'),
+        h('span', { class: 'grow small' }, 'אפשר להעביר ', M(r.rebalance.amount), ' מ"', h('span', { class: 'pv' }, r.rebalance.fromName), '" (נותרו ', M(r.rebalance.fromLeft), '). החיוני לא נפגע.'),
         h('button', { class: 'btn small outline', type: 'button', onclick: () => transferBudget(r.rebalance, st.cat, run) }, 'העברת תקציב')) : null,
       h('p', { class: 'fin-meta2' }, 'התחזית כוללת אומדן הוצאות לפי התקציב. ההחלטה שלך.'),
       h('button', { class: 'btn-ink', type: 'button', onclick: () => quickAdd(null, { amount: a, categoryId: st.cat, methodId: st.method, date: st.date, installments: st.inst, merchant: note.value.trim() || undefined }) }, 'רישום הרכישה'),
