@@ -165,6 +165,7 @@ export function spendingByCategory(state, cycleKey, { from, to } = {}) {
   const map = {};
   const { settled } = reimbursementPlan(state);
   for (const tx of state.transactions || []) {
+    if (tx.trashedAt) continue;
     for (const s of budgetSlices(tx, sd, settled[tx.id] || 0)) {
       if (s.cycleKey !== cycleKey) continue;
       if (from && s.date < from) continue;
@@ -208,6 +209,7 @@ export function budgetSummary(state, today) {
   let uncategorised = 0;
   for (const tx of state.transactions || []) {
     const k = KINDS[tx.kind];
+    if (tx.trashedAt) continue;
     if (k && k.budget === 1 && !tx.categoryId && !(tx.splits && tx.splits.length) && cycleOf(tx.date, sd).key === cyc.key) uncategorised += personalAmount(tx);
   }
   const sum = (f) => r2(rows.reduce((a, r) => a + f(r), 0));
@@ -246,8 +248,13 @@ export function plannedSurplus(state, today) {
 }
 
 // ---------- Bank balance ----------
+// The latest balance by the moment it is true for (a bank file's "as of"), not by when it was saved.
 export function currentAnchor(state) {
-  const list = (state.anchors || []).slice().sort((a, b) => (a.at < b.at ? 1 : -1));
+  const tz = state.settings?.timezone;
+  const list = (state.anchors || []).slice().sort((a, b) => {
+    const sa = anchorStamp(a, tz), sb = anchorStamp(b, tz);
+    return sa !== sb ? (sa < sb ? 1 : -1) : (a.at < b.at ? 1 : -1);
+  });
   return list[0] || null;
 }
 
@@ -261,15 +268,39 @@ export function bankEffect(tx, state) {
   return { date, amount: r2(k.bank * tx.amount) };
 }
 
-// Is the transaction already reflected in the balance the user typed?
+// The calendar day a balance is true for. A balance taken from a bank file is true for the
+// file's last movement day (asOf), not for the moment it was imported.
+export function anchorDateOf(anchor, tz) {
+  return anchor.asOf || isoOfInstant(anchor.at, tz);
+}
+
+function timeOfInstant(ts, tz) {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ts));
+}
+// 'YYYY-MM-DD HH:MM' of the moment a balance is true for (a file balance without a time: the date only).
+export function anchorStamp(anchor, tz) {
+  if (anchor.asOf) return anchor.asOfTime ? `${anchor.asOf} ${anchor.asOfTime}` : anchor.asOf;
+  return `${isoOfInstant(anchor.at, tz)} ${timeOfInstant(anchor.at, tz)}`;
+}
+// Where a balance came from and when it is true for, in words: "מהבנק, נכון ל-17.12 12:05" / "שהקלדת ב-18.12 12:40".
+export function anchorLabel(anchor, tz) {
+  if (!anchor) return '';
+  if (anchor.asOf) return `מהבנק, נכון ל-${fmtDate(anchor.asOf)}${anchor.asOfTime ? ' ' + anchor.asOfTime : ''}`;
+  return `שהקלדת ב-${fmtDate(isoOfInstant(anchor.at, tz))} ${timeOfInstant(anchor.at, tz)}`;
+}
+
+// Is the transaction already reflected in the balance (typed, or read from a bank file)?
 export function includedInAnchor(tx, anchor, tz) {
   if (!anchor) return true;
   if (tx.bankIncluded === true) return true;
-  if (tx.bankIncluded === false) return false;
-  const aDate = isoOfInstant(anchor.at, tz);
+  // "Not yet out" holds for the balance it was answered against; a newer balance asks again.
+  if (tx.bankIncluded === false && anchor.at <= (tx.inBalAt || tx.createdAt || 0)) return false;
+  const aDate = anchorDateOf(anchor, tz);
   const date = tx.postDate || tx.date;
   if (date < aDate) return true;
   if (date > aDate) return false;
+  // Same day as a file balance: only rows that came from a bank file are inside it.
+  if (anchor.asOf) return /import/.test(tx.source || '');
   return (tx.createdAt || 0) <= anchor.at;
 }
 
@@ -278,13 +309,17 @@ export function estimatedBalance(state, today) {
   if (!anchor) return null;
   const tz = state.settings.timezone;
   let bal = anchor.amount, count = 0;
+  const movements = [];
   for (const tx of state.transactions || []) {
+    if (tx.trashedAt) continue;
     const e = bankEffect(tx, state);
     if (!e || e.date > today) continue;
     if (includedInAnchor(tx, anchor, tz)) continue;
     bal += e.amount; count++;
+    movements.push({ id: tx.id, date: e.date, amount: e.amount, label: tx.merchant || KINDS[tx.kind]?.label || '', source: tx.source || 'manual' });
   }
-  return { anchor, balance: r2(bal), movementsSince: count };
+  movements.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return { anchor, balance: r2(bal), movementsSince: count, movements };
 }
 
 // ---------- Recurring ----------
@@ -383,6 +418,196 @@ export function nextSalary(state, today) {
   return best;
 }
 
+// ---------- Paid one-off commitments ----------
+// An open commitment is paid when a recorded transaction clearly is that payment: same direction,
+// the same amount, close to the due date, and the same name or category. Unique both ways = certain.
+export function paidCommitments(state, txs) {
+  const close = [], unsure = [];
+  const taken = new Set();
+  for (const c of state.commitments || []) {
+    if (c.status !== 'open') continue;
+    const dir = c.kind === 'income' ? 1 : -1;
+    const amt = Math.round(Number(c.amount) * 100);
+    const around = c.dueDate || (c.createdAt ? isoOfInstant(c.createdAt, state.settings.timezone) : null);
+    const cands = (txs || []).filter((t) => {
+      if (t.trashedAt || taken.has(t.id) || t.commitmentId) return false;
+      const k = KINDS[t.kind]; if (!k) return false;
+      const tdir = Math.sign(k.bank || 0) || (k.budget === 1 ? -1 : 0);
+      if (tdir !== dir) return false;
+      if (Math.round(Number(t.amount) * 100) !== amt) return false;
+      if (around && (t.date < addDays(around, -10) || t.date > addDays(around, 20))) return false;
+      return similarNames(t.merchant, c.name) || (t.categoryId && t.categoryId === c.categoryId);
+    });
+    if (cands.length === 1) { close.push({ commitment: c, tx: cands[0] }); taken.add(cands[0].id); }
+    else if (cands.length > 1) unsure.push({ commitment: c, txs: cands });
+  }
+  return { close, unsure };
+}
+
+export const median = (a) => { if (!a.length) return null; const s = a.slice().sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+// ---------- History ----------
+// Completed cycles with data, newest first. A cycle that started before your data did is
+// used only if at least half of it is covered, scaled to a full cycle.
+// Completed cycles that are fully covered by every payment source you import (bank file and card
+// file): a cycle the card file does not cover is not a full cycle, even if the bank file does.
+// Partial cycles are never stretched into a full one (spec 5.1).
+export const COVER_GAP_DAYS = 14;
+export function coverage(state) {
+  // A source counts only by stretches it really covers, without holes:
+  //  - imported files: each file's own date range is covered (union of the ranges);
+  //  - without imports: entries no more than 14 days apart form one stretch (two far-apart entries
+  //    are two stretches, not everything in between).
+  // The card is a required source whenever you have a card (an active credit method or card data):
+  // a cycle without card coverage is not a full cycle.
+  const txDates = { bank: [], card: [] }, ranges = { bank: [], card: [] };
+  for (const t of state.transactions || []) {
+    if (t.trashedAt) continue;
+    const mt = methodType(state, t.methodId);
+    const g = t.viaCard || mt === 'credit' ? 'card' : mt === 'bank' || mt === 'debit' ? 'bank' : null;
+    if (g) txDates[g].push(t.date);
+  }
+  const imports = state.settings.imports || [];
+  const lastImport = { bank: null, card: null };
+  for (const im of imports) {
+    const g = im.source === 'credit' ? 'card' : im.source === 'bank' ? 'bank' : null;
+    if (!g || !im.from) continue;
+    ranges[g].push([im.from, im.to || im.from]);
+    if (!lastImport[g] || (im.at || 0) > lastImport[g]) lastImport[g] = im.at || 0;
+  }
+  const merge = (list, gap) => {
+    const out = [];
+    for (const [a, b] of list.slice().sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))) {
+      const last = out[out.length - 1];
+      if (last && diffDays(last[1], a) <= gap) { if (b > last[1]) last[1] = b; } else out.push([a, b]);
+    }
+    return out;
+  };
+  const sources = {};
+  for (const g of ['bank', 'card']) {
+    const segs = ranges[g].length ? merge(ranges[g], 1) : merge(txDates[g].map((d) => [d, d]), COVER_GAP_DAYS);
+    if (!segs.length) continue;
+    const cur = segs[segs.length - 1];
+    sources[g] = { from: cur[0], to: cur[1], segments: segs, byImport: ranges[g].length > 0, lastImportAt: lastImport[g] };
+  }
+  const hasCard = (state.methods || []).some((m) => m.type === 'credit' && !m.archived) || txDates.card.length > 0 || ranges.card.length > 0;
+  const required = ['bank', ...(hasCard ? ['card'] : [])];
+  const missingSources = required.filter((g) => !sources[g]);
+  if (!Object.keys(sources).length) return { from: null, to: null, sources, required, missingSources };
+  // Common coverage: the latest unbroken stretch that every required source covers.
+  if (missingSources.length && !sources.bank && !sources.card) return { from: null, to: null, sources, required, missingSources };
+  const present = required.filter((g) => sources[g]).map((g) => sources[g]);
+  const from = present.reduce((m, x) => (x.from > m ? x.from : m), present[0].from);
+  const to = present.reduce((m, x) => (x.to < m ? x.to : m), present[0].to);
+  return { from, to: to < from ? from : to, sources, required, missingSources, full: !missingSources.length && to >= from };
+}
+
+export function history(state, today, max = 6) {
+  const sd = state.settings.cycleStartDay;
+  const cov = coverage(state);
+  const cur = cycleOf(today, sd);
+  if (!cov.from) return { cycles: [], dataStart: null, current: cur, currentDays: 0, coverage: cov, partialDays: 0 };
+  const cycles = [];
+  for (let i = 1; i <= 24 && cycles.length < max; i++) {
+    const c = cycleByKey(shiftCycleKey(cur.key, -i), sd);
+    if (c.end < cov.from) break;
+    // full only if every required source covers it without a hole
+    if (cov.full && c.start >= cov.from && c.end <= cov.to) cycles.push({ ...c, scale: 1, partial: false });
+  }
+  const covStart = cov.from > cur.start ? cov.from : cur.start;
+  return { cycles, dataStart: cov.from, current: cur, currentDays: diffDays(covStart, today) + 1, coverage: cov,
+    partialDays: cycles.length ? 0 : Math.max(0, diffDays(cov.from, today) + 1) };
+}
+
+// Per category: typical spending per full cycle (the median, so one unusual month does not drive it,
+// and nothing is deleted because it looks unusual), its range, trend and certainty.
+// A purchase is left out of the habit only if you marked it as one-off yourself.
+export function habits(state, today) {
+  const H = history(state, today);
+  const sd = state.settings.cycleStartDay;
+  const { settled } = reimbursementPlan(state);
+  const byCat = new Map();
+  const add = (cat, cyc, s, t) => { if (!byCat.has(cat)) byCat.set(cat, { slices: [] }); byCat.get(cat).slices.push({ cyc, amount: s.amount, tx: t }); };
+  const keys = new Set(H.cycles.map((c) => c.key));
+  const allSlices = new Map();
+  for (const t of state.transactions || []) {
+    if (t.trashedAt) continue;
+    for (const s of budgetSlices(t, sd, settled[t.id] || 0)) {
+      if (keys.has(s.cycleKey) || s.cycleKey === H.current?.key) add(s.categoryId, s.cycleKey, s, t);
+      if (!allSlices.has(s.categoryId)) allSlices.set(s.categoryId, []);
+      allSlices.get(s.categoryId).push({ date: s.date, amount: s.amount, tx: t });
+    }
+  }
+  const span = H.coverage?.from ? diffDays(H.coverage.from, today) + 1 : 0;
+  const out = {};
+  for (const c of state.categories || []) {
+    if (c.archived) continue;
+    const sl = byCat.get(c.id)?.slices || [];
+    const past = sl.filter((x) => x.cyc !== H.current?.key);
+    const amts = past.map((x) => x.amount).filter((a) => a > 0);
+    const usual = median(amts) || 0;
+    const seen = new Map();
+    for (const x of past) { const m = normMerchant(x.tx.merchant); seen.set(m, (seen.get(m) || new Set()).add(x.cyc)); }
+    // Unusual purchases are shown (rule R11), not removed. Only your own "one-off" mark removes one.
+    const once = (x) => (seen.get(normMerchant(x.tx.merchant))?.size || 0) <= 1;
+    const cycTotal = (k) => past.filter((y) => y.cyc === k).reduce((a, y) => a + y.amount, 0);
+    const unusual = past.filter((x) => once(x) && (
+      // a category with a habit: far above the usual purchase
+      (amts.length >= 4 && x.amount > Math.max(3 * usual, 200))
+      // a sparse category: one big purchase, with the other full cycles at under a quarter of it
+      || (amts.length < 4 && x.amount >= 500 && H.cycles.length >= 2 && H.cycles.every((cy) => cy.key === x.cyc || cycTotal(cy.key) < x.amount * 0.25))));
+    const marked = past.filter((x) => x.tx.oneOff);
+    const markedIds = new Set(marked.map((x) => x.tx.id));
+    // Unusual purchases are not deleted: they move from the habit to "irregular expenses", which the
+    // plan still allocates for (as an average per cycle). Your own one-off mark does the same.
+    const unusualIds = new Set(unusual.map((x) => x.tx.id));
+    const totals = H.cycles.map((cy) => r2(past.filter((x) => x.cyc === cy.key && !markedIds.has(x.tx.id) && !unusualIds.has(x.tx.id)).reduce((a, x) => a + x.amount, 0)));
+    const n = H.cycles.length;
+    let typical = n ? median(totals) : null;
+    let certainty = n >= 3 ? 'high' : n >= 1 ? 'low' : 'none';
+    let range = n ? [Math.min(...totals), Math.max(...totals)] : null;
+    // No full cycle yet: a first range from the partial data (at least two weeks), never one exact number.
+    if (!n && span >= 14) {
+      const recent = (allSlices.get(c.id) || []).filter((x) => x.date >= H.coverage.from && x.date <= today && !x.tx.oneOff);
+      const sum = recent.reduce((a, x) => a + x.amount, 0);
+      if (sum > 0) { const perCycle = (sum / span) * H.current.days; range = [r2(perCycle * 0.8), r2(perCycle * 1.2)]; typical = r2(perCycle); certainty = 'range'; }
+    }
+    // Trend only with three or more full cycles.
+    let spike = null;
+    if (n >= 3) {
+      const earlier = median(totals.slice(1));
+      if (earlier > 50 && totals[0] > earlier * 1.25) spike = { last: totals[0], earlier: r2(earlier) };
+    }
+    // A weekly pattern only after several repeating weeks.
+    const wd = [0, 0, 0, 0, 0, 0, 0];
+    for (const x of past) if (!markedIds.has(x.tx.id) && x.amount > 0) wd[dayOfWeek(x.tx.date)] += x.amount;
+    const wsum = wd.reduce((a, b) => a + b, 0);
+    const curSpent = r2(sl.filter((x) => x.cyc === H.current?.key).reduce((a, x) => a + x.amount, 0));
+    out[c.id] = { typical: typical == null ? null : r2(typical), totals, range, certainty, cycles: n,
+      oneOffs: marked.map((x) => ({ id: x.tx.id, date: x.tx.date, merchant: x.tx.merchant, amount: x.amount })),
+      unusual: unusual.map((x) => ({ id: x.tx.id, date: x.tx.date, merchant: x.tx.merchant, amount: x.amount })),
+      spike, weekday: span >= 42 && past.length >= 20 && wsum > 0 ? wd.map((v) => v / wsum) : null, spentNow: curSpent };
+  }
+  return { ...H, byCategory: out };
+}
+
+// The bank charges of one card transaction: one charge, or one per installment (each on its own
+// month), so a purchase whose first installment already passed still has its later ones ahead.
+export function cardCharges(tx, firstCharge) {
+  if (!firstCharge) return [];
+  if (tx.installments > 1 && !tx.installmentNo) {
+    const n = Math.max(1, Number(tx.installments));
+    return Array.from({ length: n }, (_, i) => ({ date: addMonths(firstCharge, i), amount: installmentShare(tx.amount, n, i), i }));
+  }
+  return [{ date: firstCharge, amount: Number(tx.amount), i: 0 }];
+}
+
+// One installment in whole agorot: 1,000 / 3 = 333.33, 333.33, 333.34 (the last takes the rest).
+export function installmentShare(amount, n, i) {
+  const c = Math.round(Number(amount) * 100), per = Math.floor(c / n);
+  return (i === n - 1 ? c - per * (n - 1) : per) / 100;
+}
+
 // ---------- Forecast ----------
 // Next card charge strictly after a purchase date (e.g. charge day 10: 10.9→10.10, 7.10→10.10).
 export function nextChargeDate(iso, day) {
@@ -396,7 +621,7 @@ export function creditShareByCategory(state, today) {
   const tot = {}, card = {};
   for (const tx of state.transactions || []) {
     const k = KINDS[tx.kind];
-    if (!k || k.budget !== 1 || !tx.categoryId || tx.date < since) continue;
+    if (tx.trashedAt || !k || k.budget !== 1 || !tx.categoryId || tx.date < since) continue;
     const a = personalAmount(tx);
     tot[tx.categoryId] = (tot[tx.categoryId] || 0) + a;
     if (tx.viaCard || methodType(state, tx.methodId) === 'credit') card[tx.categoryId] = (card[tx.categoryId] || 0) + a;
@@ -406,16 +631,16 @@ export function creditShareByCategory(state, today) {
   return out;
 }
 export const SCENARIOS = {
-  optimistic: { label: 'אופטימי', factor: 0.85 },
+  optimistic: { label: 'הקצה הנמוך של ההרגלים', factor: 1 },
   realistic: { label: 'ריאלי', factor: 1 },
-  conservative: { label: 'שמרני', factor: 1.15 },
+  conservative: { label: 'הקצה הגבוה של ההרגלים', factor: 1 },
 };
 
 export function forecast(state, { today, horizon, scenario = 'realistic', includeEstimates = false, extra = [] }) {
   const eb = estimatedBalance(state, today);
   if (!eb) return { unknown: true };
   const tz = state.settings.timezone;
-  const anchorDate = isoOfInstant(eb.anchor.at, tz);
+  const anchorDate = anchorDateOf(eb.anchor, tz);
   const sd = state.settings.cycleStartDay;
   const events = [];
 
@@ -443,6 +668,7 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
   }
   // Future-dated transactions
   for (const tx of state.transactions || []) {
+    if (tx.trashedAt) continue;
     const e = bankEffect(tx, state);
     if (!e || e.date <= today || e.date > horizon) continue;
     if (includedInAnchor(tx, eb.anchor, tz)) continue;
@@ -454,55 +680,29 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
   const chargeDay = Number(state.settings.creditChargeDay) || null;
   if (chargeDay) {
     const byDate = {};
+    // A charge counts if it is still ahead: not before today, not already inside the balance, within the horizon.
+    const ahead = (d) => d >= today && d > anchorDate && d <= horizon;
     for (const tx of state.transactions || []) {
+      if (tx.trashedAt) continue;
       if (!tx.viaCard && methodType(state, tx.methodId) !== 'credit') continue;
       const k = KINDS[tx.kind];
       if (!k) continue;
       const sign = k.budget === -1 || k.bank === 1 ? 1 : -1;
       const cd = tx.chargeDate || nextChargeDate(tx.date, chargeDay);
-      if (cd < today || cd <= anchorDate || cd > horizon) continue;
-      if (tx.installments > 1 && !tx.installmentNo) {
-        // manual installment purchase: one charge per month
-        const n = Math.max(1, Number(tx.installments));
-        for (let i = 0; i < n; i++) { const d = addMonths(cd, i); if (d <= horizon) byDate[d] = (byDate[d] || 0) + sign * tx.amount / n; }
-      } else byDate[cd] = (byDate[cd] || 0) + sign * tx.amount;
+      for (const { date, amount } of cardCharges(tx, cd)) if (ahead(date)) byDate[date] = (byDate[date] || 0) + sign * amount;
     }
     for (const [d, a] of Object.entries(byDate)) if (Math.abs(a) >= 0.01) events.push({ date: d, amount: r2(a), label: 'חיוב כרטיס אשראי צפוי (עסקאות שנרשמו)', source: 'card', kind: 'known', note: 'לפי עסקאות האשראי שכבר רשומות' });
   }
 
-  // Estimated consumption. Spending that usually goes on the credit card reaches the bank
-  // only on the card's charge day, so that share is moved there.
-  const factor = (SCENARIOS[scenario] || SCENARIOS.realistic).factor;
+  // Estimated spending until the horizon, per category (see estimateParts). The part that usually
+  // goes on the credit card reaches the bank only on the card's charge day.
   if (includeEstimates) {
-    const linked = new Set((state.categories || []).filter((c) => c.linkedRecurringId).map((c) => c.id));
-    const share = chargeDay ? creditShareByCategory(state, today) : {};
-    let cyc = cycleOf(today, sd);
-    let guard = 0;
     const cardEst = {};
-    while (cyc.start <= horizon && guard++ < 24) {
-      const { items, rollover } = budgetFor(state, cyc.key);
-      const spent = spendingByCategory(state, cyc.key);
-      let remainingNow = 0, remainingCard = 0;
-      for (const c of state.categories || []) {
-        if (c.archived || linked.has(c.id)) continue;
-        const planned = (items[c.id] || 0) + (rollover[c.id] || 0);
-        const rem = Math.max(0, planned - (spent[c.id] || 0));
-        const f = share[c.id] || 0;
-        remainingCard += rem * f; remainingNow += rem * (1 - f);
+    for (const part of estimateParts(state, today, horizon, scenario)) {
+      for (const d of part.days) {
+        if (d.now > 0) events.push({ date: d.date, amount: -d.now / 100, label: 'אומדן הוצאות', source: 'estimate', kind: 'estimate', categoryId: part.categoryId, note: '' });
+        if (d.card > 0 && d.chargeDate <= horizon) cardEst[d.chargeDate] = (cardEst[d.chargeDate] || 0) + d.card;
       }
-      const from = maxISO(cyc.start, today);
-      const to = cyc.end < horizon ? cyc.end : horizon;
-      const daysLeft = diffDays(from, cyc.end) + 1;
-      // Spread in whole agorot so the days add up exactly to the remaining budget.
-      const spread = (total) => { const c = Math.round(total * 100); const base = Math.floor(c / daysLeft); const extra = c - base * daysLeft; return (j) => base + (j < extra ? 1 : 0); };
-      const nowAt = spread(remainingNow * factor), cardAt = spread(remainingCard * factor);
-      let j = 0;
-      for (let d = from; d <= to; d = addDays(d, 1), j++) {
-        const n = nowAt(j), c = cardAt(j);
-        if (n > 0) events.push({ date: d, amount: -n / 100, label: 'אומדן צריכה לפי התקציב', source: 'estimate', kind: 'estimate', note: '' });
-        if (c > 0) { const cd = nextChargeDate(d, chargeDay); if (cd <= horizon) cardEst[cd] = (cardEst[cd] || 0) + c; }
-      }
-      cyc = cycleByKey(shiftCycleKey(cyc.key, 1), sd);
     }
     for (const [d, a] of Object.entries(cardEst)) events.push({ date: d, amount: -a / 100, label: 'אומדן הוצאות באשראי (ביום חיוב הכרטיס)', source: 'estimate', kind: 'estimate', note: '' });
   }
@@ -511,19 +711,23 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
   // Daily series
   const series = [];
   let bal = eb.balance, i = 0;
+  // Within a day the order of charges and credits is not known: charges first (the conservative
+  // order), so a credit due the same day never hides a moment below the limit. low = that moment.
   for (let d = today; d <= horizon; d = addDays(d, 1)) {
-    while (i < events.length && events[i].date === d) { bal = r2(bal + events[i].amount); i++; }
-    series.push({ date: d, balance: bal });
+    let low = bal;
+    while (i < events.length && events[i].date === d) { bal = r2(bal + events[i].amount); low = Math.min(low, bal); i++; }
+    series.push({ date: d, balance: bal, low });
   }
   const limit = Number(state.settings.overdraftLimit) || 0;
-  let min = series[0] || { date: today, balance: eb.balance };
-  for (const p of series) if (p.balance < min.balance) min = p;
+  const lowOf = (p) => (p.low != null ? p.low : p.balance);
+  let min = series[0] ? { ...series[0], balance: lowOf(series[0]) } : { date: today, balance: eb.balance };
+  for (const p of series) if (lowOf(p) < min.balance) min = { ...p, balance: lowOf(p) };
   const salary = nextSalary(state, today);
   let beforeSalary = null;
   if (salary && salary.date <= addDays(horizon, 1)) {
     const pts = series.filter((p) => p.date < salary.date);
-    const minBefore = pts.length ? pts.reduce((m, p) => (p.balance < m.balance ? p : m), pts[0]) : { date: today, balance: eb.balance };
-    beforeSalary = { salaryDate: salary.date, lowest: minBefore.balance, lowestDate: minBefore.date, endBalance: pts.length ? pts[pts.length - 1].balance : eb.balance };
+    const minBefore = pts.length ? pts.reduce((m, p) => (lowOf(p) < lowOf(m) ? p : m), pts[0]) : { date: today, balance: eb.balance };
+    beforeSalary = { salaryDate: salary.date, lowest: lowOf(minBefore), lowestDate: minBefore.date, endBalance: pts.length ? pts[pts.length - 1].balance : eb.balance };
   }
   // Overdraft exit: first date from which balance stays >= 0 through the horizon.
   let exitDate = null;
@@ -535,8 +739,8 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
   }
   return {
     unknown: false, start: eb, events, series, min, beforeSalary, salary,
-    overLimit: series.find((p) => p.balance < -limit) || null,
-    negative: series.find((p) => p.balance < 0) || null,
+    overLimit: series.find((p) => lowOf(p) < -limit) || null,
+    negative: series.find((p) => lowOf(p) < 0) || null,
     exitOverdraft: inOverdraftNow ? exitDate : 'none', limit, scenario, includeEstimates,
   };
 }
@@ -574,11 +778,79 @@ export function freeUntilSalary(state, today, { extra = [], scenario = 'realisti
   }
   const end = fc.series.length ? fc.series[fc.series.length - 1].balance : fc.start.balance;
   return {
-    status: 'ok', salaryDate: s1, days: diffDays(today, s1), balance: fc.start.balance, anchorAt: fc.start.anchor.at,
+    status: 'ok', salaryDate: s1, days: diffDays(today, s1), balance: fc.start.balance, anchorAt: fc.start.anchor.at, anchorDate: anchorDateOf(fc.start.anchor, state.settings.timezone), anchorFromFile: !!fc.start.anchor.asOf,
     known: r2(known), estimate: r2(estimate), income: r2(income), extra: r2(extraSum),
     free: fc.min.balance, lowDate: fc.min.date, endBalance: end, lowIsEarlier: fc.min.balance < end - 0.005,
     series: fc.series, events: fc.events, limit: fc.limit, overLimit: !!fc.overLimit,
   };
+}
+
+// Expected spending per category from today to `horizon`, day by day, in agorot.
+// Realistic: your own pace (typical spending per cycle, one-offs out, spread by the weekdays you
+// usually spend on). Where there is no history yet, what is left of the budget, marked as uncertain.
+// Categories linked to a fixed charge are not here: that charge is already a known event.
+// Spending already made this cycle is in the balance and is never counted again.
+export function estimateParts(state, today, horizon, scenario = 'realistic') {
+  const factor = (SCENARIOS[scenario] || SCENARIOS.realistic).factor;
+  const sd = state.settings.cycleStartDay;
+  const chargeDay = Number(state.settings.creditChargeDay) || null;
+  const linked = new Set((state.categories || []).filter((c) => c.linkedRecurringId).map((c) => c.id));
+  const share = chargeDay ? creditShareByCategory(state, today) : {};
+  const hab = habits(state, today).byCategory;
+  const out = [];
+  let cyc = cycleOf(today, sd), guard = 0;
+  while (cyc.start <= horizon && guard++ < 24) {
+    const { items, rollover } = budgetFor(state, cyc.key);
+    const spent = spendingByCategory(state, cyc.key);
+    const from = maxISO(cyc.start, today);
+    const to = cyc.end < horizon ? cyc.end : horizon;
+    const daysLeft = diffDays(from, cyc.end) + 1;
+    for (const c of state.categories || []) {
+      if (c.archived || linked.has(c.id)) continue;
+      const hb = hab[c.id];
+      // Fixed categories with no fixed charge behind them follow their budget; variable ones your pace.
+      const byHabit = c.group !== 'fixed' && hb && hb.typical != null && hb.certainty !== 'none';
+      // Total expected for the rest of this cycle. Scenarios use your own range, not a hidden multiplier:
+      // conservative = the high end of what you really spent, optimistic = the low end.
+      const perCycle = byHabit ? (scenario === 'conservative' && hb.range ? hb.range[1] : scenario === 'optimistic' && hb.range ? hb.range[0] : hb.typical) : null;
+      const total = byHabit ? (perCycle / cyc.days) * daysLeft
+        : Math.max(0, ((items[c.id] || 0) + (rollover[c.id] || 0)) - (spent[c.id] || 0));
+      if (total <= 0) continue;
+      const amount = Math.round(total * 100);
+      // Spread over the days left, by your weekday pattern when known; whole agorot that add up.
+      const days = [];
+      for (let d = from; d <= cyc.end; d = addDays(d, 1)) days.push(d);
+      const wts = days.map((d) => (hb?.weekday ? hb.weekday[dayOfWeek(d)] + 0.02 : 1));
+      const wsum = wts.reduce((x, y) => x + y, 0);
+      const f = share[c.id] || 0;
+      let given = 0, givenCard = 0;
+      const cardTotal = Math.round(amount * f), nowTotal = amount - cardTotal;
+      const rows = [];
+      days.forEach((d, j) => {
+        const last = j === days.length - 1;
+        const n = last ? nowTotal - given : Math.floor((nowTotal * wts[j]) / wsum);
+        const k = last ? cardTotal - givenCard : Math.floor((cardTotal * wts[j]) / wsum);
+        given += n; givenCard += k;
+        if (d <= to) rows.push({ date: d, now: n, card: k, chargeDate: chargeDay ? nextChargeDate(d, chargeDay) : d });
+      });
+      out.push({ cycle: cyc.key, categoryId: c.id, name: c.name, byHabit, certainty: byHabit ? hb.certainty : 'none', typical: hb?.typical ?? null,
+        planned: r2((items[c.id] || 0) + (rollover[c.id] || 0)), spent: r2(spent[c.id] || 0), factor, cardShare: f, days: rows });
+    }
+    cyc = cycleByKey(shiftCycleKey(cyc.key, 1), sd);
+  }
+  return out;
+}
+
+// For "how was this calculated": the same parts, summed per category within the horizon.
+export function explainEstimate(state, today, horizon, scenario = 'realistic') {
+  const out = [];
+  for (const p of estimateParts(state, today, horizon, scenario)) {
+    const now = p.days.reduce((a, d) => a + d.now, 0);
+    const card = p.days.reduce((a, d) => a + (d.chargeDate <= horizon ? d.card : 0), 0);
+    const later = p.days.reduce((a, d) => a + (d.chargeDate > horizon ? d.card : 0), 0);
+    out.push({ ...p, days: undefined, amount: -r2((now + card) / 100), cardAfterHorizon: r2(later / 100), remaining: r2(Math.max(0, p.planned - p.spent)) });
+  }
+  return out.sort((a, b) => a.amount - b.amount);
 }
 
 // The cycle after the next salary: the lowest point between that salary and the one after it.
@@ -625,7 +897,7 @@ export function savingsBalance(state) {
   let bal = Number(state.settings.savingsOpening) || 0;
   for (const tx of state.transactions || []) {
     const k = KINDS[tx.kind];
-    if (k && k.savings) bal += k.savings * tx.amount;
+    if (!tx.trashedAt && k && k.savings) bal += k.savings * tx.amount;
   }
   return r2(bal);
 }

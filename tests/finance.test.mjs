@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as F from '../app/js/core/finance.js';
 import * as I from '../app/js/core/importer.js';
 import { defaultSettings } from '../app/js/core/model.js';
+import { diagnose } from '../app/js/core/health.js';
 
 let passed = 0, failed = 0;
 const results = [];
@@ -140,12 +141,12 @@ await test('budget snapshot is not rewritten when defaults change', () => {
   assert.equal(F.budgetFor(s, '2026-12').items.food, 1200);
 });
 
-await test('estimates scenario factor changes projection, known-only does not', () => {
+await test('scenarios: no hidden multiplier without history; known-only does not estimate', () => {
   const s = baseState();
   const a = F.forecast(s, { today: TODAY, horizon: '2027-01-04', includeEstimates: true, scenario: 'optimistic' });
   const b = F.forecast(s, { today: TODAY, horizon: '2027-01-04', includeEstimates: true, scenario: 'conservative' });
   const k = F.forecast(s, { today: TODAY, horizon: '2027-01-04' });
-  assert.ok(a.series.at(-1).balance > b.series.at(-1).balance);
+  assert.equal(a.series.at(-1).balance, b.series.at(-1).balance, 'no history: no invented range');
   assert.ok(k.series.at(-1).balance > a.series.at(-1).balance);
   // linked rent category not double counted: known end = 500 - 2000 = -1500
   assert.equal(k.series.at(-1).balance, -1500);
@@ -473,6 +474,222 @@ await test('afford: card installments - each cycle carries only its own payment'
     assert.equal(Math.round(one.nextBefore.free - three.nextAfter.free), 400, 'the next cycle drops by one payment, not the full price');
     assert.equal(Math.round(one.nextBefore.free - one.nextAfter.free), 1200, 'a single payment hits the next cycle in full');
   }
+});
+
+
+// ---------- Balance from a bank file (1.4.1) ----------
+const LEUMI_HDR = ['תאריך', 'תאריך ערך', 'תיאור', 'אסמכתא', 'בחובה', 'בזכות', 'היתרה בש"ח'];
+const leumiUp = [LEUMI_HDR,
+  ['14/12/2026', '14/12/2026', 'משכורת', '1', '', '6000', '6500'],
+  ['16/12/2026', '16/12/2026', 'סופר', '2', '200', '', '6300'],
+  ['17/12/2026', '17/12/2026', 'העברה', '3', '300', '', '6000'],
+  ['17/12/2026', '17/12/2026', 'מקס איט', '4', '1000', '', '5000']];
+await test('file balance: oldest-first file gives the last balance and date', () => {
+  const hd = I.detectHeader(leumiUp);
+  const r = I.bankBalance(leumiUp, hd); assert.equal(r.amount, 5000); assert.equal(r.date, '2026-12-17'); assert.equal(r.checked, 3); assert.equal(r.from, 'rows');
+});
+await test('file balance: newest-first file gives the same answer', () => {
+  const down = [LEUMI_HDR, ...leumiUp.slice(1).reverse()];
+  const r = I.bankBalance(down, I.detectHeader(down));
+  assert.equal(r.amount, 5000); assert.equal(r.date, '2026-12-17');
+});
+await test('file balance: numbers that do not add up give no balance', () => {
+  const bad = leumiUp.map((r) => r.slice()); bad[3][6] = '9999';
+  assert.equal(I.bankBalance(bad, I.detectHeader(bad)).error, 'rows');
+});
+const withSummary = (rowsTable, bal, when) => [['בנק לאומי | תנועות בחשבון'], [], ['יתרה', 'מסגרת האשראי', 'תאריך נכונות'], [bal, '₪ 10,000.00', when], ['* כולל תנועות היום'], [], ...rowsTable];
+await test('file balance: the bank summary block gives the balance with its date and time', () => {
+  const rows = withSummary([LEUMI_HDR, ...leumiUp.slice(1).reverse()], '‎₪ 5,000.00', '2026-12-18 12:05:00');
+  const r = I.bankBalance(rows, I.detectHeader(rows));
+  assert.equal(r.amount, 5000); assert.equal(r.date, '2026-12-18'); assert.equal(r.time, '12:05'); assert.equal(r.from, 'summary');
+});
+await test('file balance: summary that disagrees with the rows gives no balance', () => {
+  const rows = withSummary([LEUMI_HDR, ...leumiUp.slice(1)], '₪ 4,000.00', '2026-12-18 12:05:00');
+  assert.equal(I.bankBalance(rows, I.detectHeader(rows)).error, 'mismatch');
+});
+await test('file balance: credit file (no balance column) gives none', () => {
+  const max = [['תאריך עסקה', 'שם בית העסק', 'סכום חיוב'], ['16/12/2026', 'קפה', '20']];
+  assert.equal(I.bankBalance(max, I.detectHeader(max)), null);
+});
+await test('file balance: movements in the file are not subtracted again; later ones are', () => {
+  const s = baseState({ settings: { creditChargeDay: 10 } });
+  s.anchors.push({ id: 'af', amount: 5000, at: Date.parse('2026-12-18T12:40:00+02:00'), asOf: '2026-12-17', source: 'import' });
+  s.transactions = [
+    { id: 'i1', kind: 'expense', amount: 200, methodId: 'bank', date: '2026-12-16', source: 'import', createdAt: Date.parse('2026-12-18T09:00:00+02:00') },
+    { id: 'i2', kind: 'transfer_out', amount: 300, methodId: 'bank', date: '2026-12-17', source: 'import', createdAt: Date.parse('2026-12-18T09:00:00+02:00') },
+    { id: 'm1', kind: 'expense', amount: 40, methodId: 'debit', date: '2026-12-18', source: 'manual', createdAt: Date.parse('2026-12-18T08:00:00+02:00') },
+  ];
+  const eb = F.estimatedBalance(s, '2026-12-18');
+  assert.equal(eb.balance, 4960, 'only the manual purchase from today (after the file) is subtracted');
+  assert.equal(F.anchorDateOf(s.anchors[1], 'Asia/Jerusalem'), '2026-12-17');
+});
+await test('file balance: a manual entry on the file day that is not in the file is still subtracted', () => {
+  const s = baseState();
+  s.anchors.push({ id: 'af', amount: 5000, at: Date.parse('2026-12-18T12:40:00+02:00'), asOf: '2026-12-17', source: 'import' });
+  s.transactions = [{ id: 'm2', kind: 'expense', amount: 25, methodId: 'debit', date: '2026-12-17', source: 'manual', createdAt: Date.parse('2026-12-18T10:00:00+02:00') }];
+  assert.equal(F.estimatedBalance(s, '2026-12-18').balance, 4975);
+});
+await test('file balance: fixed charges are counted from the file day, not the import moment', () => {
+  const s = baseState();
+  s.recurring = s.recurring.map((r) => (r.id === 'r-rent' ? { ...r, day: 18 } : r));
+  s.anchors.push({ id: 'af', amount: 5000, at: Date.parse('2026-12-18T12:40:00+02:00'), asOf: '2026-12-17', source: 'import' });
+  const f = F.freeUntilSalary(s, '2026-12-18', { scenario: 'conservative' });
+  assert.ok(f.events.some((e) => e.source === 'recurring' && e.id === 'r-rent@2026-12-18'), 'rent due today is still expected (not in the file yet)');
+  assert.equal(f.anchorDate, '2026-12-17'); assert.equal(f.anchorFromFile, true);
+});
+await test('typed balance: behaviour unchanged (same-day entries by time)', () => {
+  const s = baseState();
+  s.transactions = [
+    { id: 'b1', kind: 'expense', amount: 10, methodId: 'debit', date: TODAY, createdAt: anchorAt - 1000 },
+    { id: 'b2', kind: 'expense', amount: 20, methodId: 'debit', date: TODAY, createdAt: anchorAt + 1000 },
+  ];
+  assert.equal(F.estimatedBalance(s, TODAY).balance, 480);
+});
+
+await test('explain: per-category estimate adds up to the forecast estimate', () => {
+  const s = baseState({ settings: { creditChargeDay: 10 } });
+  s.transactions = [{ id: 'c1', kind: 'expense', amount: 300, methodId: 'credit', categoryId: 'food', date: '2026-12-01' }, { id: 'c2', kind: 'expense', amount: 100, methodId: 'debit', categoryId: 'food', date: '2026-12-02' }];
+  const f = F.freeUntilSalary(s, TODAY, { scenario: 'conservative' });
+  const parts = F.explainEstimate(s, TODAY, '2027-01-04', 'conservative');
+  const sum = parts.reduce((a, x) => a + x.amount, 0);
+  assert.ok(Math.abs(sum - f.estimate) < 1, `${sum} vs ${f.estimate}`);
+});
+await test('explain: movements since the balance are listed and add up', () => {
+  const s = baseState();
+  s.transactions = [{ id: 'x1', kind: 'expense', amount: 30, methodId: 'debit', date: TODAY, createdAt: anchorAt + 5 }, { id: 'x2', kind: 'income', amount: 100, methodId: 'bank', date: TODAY, createdAt: anchorAt + 6 }];
+  const eb = F.estimatedBalance(s, TODAY);
+  assert.equal(eb.movements.length, 2);
+  assert.equal(eb.anchor.amount + eb.movements.reduce((a, m) => a + m.amount, 0), eb.balance);
+});
+await test('explicit answer wins: a manual entry marked "already out" is not subtracted again', () => {
+  const s = baseState();
+  s.transactions = [{ id: 'y1', kind: 'expense', amount: 50, methodId: 'debit', date: TODAY, createdAt: anchorAt + 5, bankIncluded: true }, { id: 'y2', kind: 'expense', amount: 20, methodId: 'debit', date: '2026-12-14', createdAt: anchorAt + 6, bankIncluded: false }];
+  assert.equal(F.estimatedBalance(s, TODAY).balance, 480);
+});
+await test('labels: where the balance came from', () => {
+  assert.equal(F.anchorLabel({ asOf: '2026-12-17', asOfTime: '12:05', at: 1 }, 'Asia/Jerusalem'), 'מהבנק, נכון ל-17.12 12:05');
+  assert.equal(F.anchorLabel({ at: Date.parse('2026-12-18T12:40:00+02:00') }, 'Asia/Jerusalem'), 'שהקלדת ב-18.12 12:40');
+});
+
+// ---------- 1.5.0 reconciliation ----------
+const BH = 'תאריך,תיאור,אסמכתא,בחובה,בזכות,הערה';
+const rcCsv = (lines) => [BH, ...lines].join('\n');
+const rcRun = (csv, existing, source = 'bank', methodId = 'bank') => { const rows = I.parseDelimited(csv); return I.buildCandidates(rows, { header: I.detectHeader(rows), source, methodId, methodsByType: { bank: 'bank', debit: 'debit', credit: 'credit' }, rules: [], existing }); };
+let idn = 0;
+const rcCommit = (res, existing) => [...existing.map((t) => { const c = res.candidates.find((x) => x.duplicateOf === t.id && x.action === 'update'); return c ? { ...t, ...c.patch } : t; }), ...res.candidates.filter((c) => c.action === 'new' && c.include).map((c) => ({ ...c.tx, id: 'i' + (++idn) }))];
+await test('recon: the same file twice adds nothing', () => {
+  const csv = rcCsv(['15/12/2026,סופר,101,50.00,,', '16/12/2026,קפה,102,12.00,,']);
+  const db1 = rcCommit(rcRun(csv, []), []);
+  const r2 = rcRun(csv, db1);
+  assert.equal(r2.stats.fresh, 0); assert.equal(r2.stats.duplicates, 2); assert.equal(r2.stats.exceptions, 0);
+});
+await test('recon: overlapping file adds only the new day', () => {
+  const db1 = rcCommit(rcRun(rcCsv(['15/12/2026,סופר,101,50.00,,', '16/12/2026,קפה,102,12.00,,']), []), []);
+  const r2 = rcRun(rcCsv(['16/12/2026,קפה,102,12.00,,', '17/12/2026,מאפייה,103,20.00,,']), db1);
+  assert.equal(r2.stats.fresh, 1); assert.equal(r2.candidates.find((c) => c.action === 'new').tx.merchant, 'מאפייה');
+});
+await test('recon: two real identical rides stay two, across repeat and overlap', () => {
+  const two = ['15/12/2026,רב קו,,5.33,,', '15/12/2026,רב קו,,5.33,,'];
+  const db1 = rcCommit(rcRun(rcCsv(two), []), []);
+  assert.equal(db1.length, 2);
+  assert.equal(rcRun(rcCsv(two), db1).stats.fresh, 0);
+  const three = rcRun(rcCsv([...two, '15/12/2026,רב קו,,5.33,,']), db1);
+  assert.equal(three.stats.fresh, 1, 'a third identical ride in a newer file is new');
+});
+await test('recon: daily rides on different days are not merged', () => {
+  const db1 = rcCommit(rcRun(rcCsv(['15/12/2026,רב קו,,5.33,,', '16/12/2026,רב קו,,5.33,,']), []), []);
+  const r2 = rcRun(rcCsv(['15/12/2026,רב קו,,5.33,,', '16/12/2026,רב קו,,5.33,,', '17/12/2026,רב קו,,5.33,,']), db1);
+  assert.equal(r2.stats.fresh, 1); assert.equal(r2.stats.updated, 0);
+});
+await test('recon: a temporary row that gets details is updated, not duplicated', () => {
+  const db1 = rcCommit(rcRun(rcCsv(['18/12/2026,לאומי דביט,,5.33,,* תנועות היום']), []), []);
+  assert.equal(db1[0].pending, true);
+  db1[0].categoryId = 'fun';
+  const r2 = rcRun(rcCsv(['18/12/2026,רב קו,90001,5.33,,']), db1);
+  assert.equal(r2.stats.fresh, 0); assert.equal(r2.stats.updated, 1);
+  const after = rcCommit(r2, db1);
+  assert.equal(after.length, 1); assert.equal(after[0].merchant, 'רב קו'); assert.equal(after[0].pending, false); assert.equal(after[0].ref, '90001'); assert.equal(after[0].categoryId, 'fun', 'the category stays');
+});
+await test('recon: a row whose date moved (no longer on the old day) is updated', () => {
+  const db1 = rcCommit(rcRun(rcCsv(['15/12/2026,לאומי דביט,,5.33,,']), []), []);
+  const r2 = rcRun(rcCsv(['14/12/2026,סופר,,40.00,,', '16/12/2026,רב קו,,5.33,,']), db1);
+  assert.equal(r2.stats.updated, 1); assert.equal(r2.stats.fresh, 1);
+  const after = rcCommit(r2, db1);
+  assert.equal(after.filter((t) => Math.round(t.amount * 100) === 533).length, 1);
+});
+await test('recon: unclear "moved" match is an exception, not a merge', () => {
+  const db1 = rcCommit(rcRun(rcCsv(['15/12/2026,לאומי דביט,,5.33,,* תנועות היום', '17/12/2026,לאומי דביט,,5.33,,* תנועות היום']), []), []);
+  const r2 = rcRun(rcCsv(['16/12/2026,רב קו,,5.33,,']), db1);
+  assert.equal(r2.stats.updated, 0); assert.ok(r2.stats.exceptions >= 1);
+});
+await test('recon: a record the newer file no longer shows is reported, not deleted', () => {
+  const db1 = rcCommit(rcRun(rcCsv(['15/12/2026,סופר,101,50.00,,', '16/12/2026,קפה,102,12.00,,']), []), []);
+  const r2 = rcRun(rcCsv(['15/12/2026,סופר,101,50.00,,', '17/12/2026,מאפייה,103,20.00,,']), db1);
+  assert.equal(r2.missing.length, 1); assert.equal(r2.missing[0].merchant, 'קפה');
+});
+await test('recon: the bank reference wins over a changed date', () => {
+  const db1 = rcCommit(rcRun(rcCsv(['15/12/2026,העברה,777,300.00,,']), []), []);
+  const r2 = rcRun(rcCsv(['16/12/2026,העברה לחבר,777,300.00,,']), db1);
+  assert.equal(r2.stats.fresh, 0); assert.equal(r2.candidates[0].how, 'ref');
+});
+await test('recon: different cards with the same purchase are two transactions', () => {
+  const MH = 'תאריך עסקה,שם בית העסק,4 ספרות אחרונות של כרטיס האשראי,סכום חיוב';
+  const db1 = rcCommit(rcRun([MH, '10/12/2026,קפה,1111,12'].join('\n'), [], 'credit', 'credit'), []);
+  const r2 = rcRun([MH, '10/12/2026,קפה,1111,12', '10/12/2026,קפה,2222,12'].join('\n'), db1, 'credit', 'credit');
+  assert.equal(r2.stats.fresh, 1);
+});
+await test('balance: today\'s rows without a balance still agree with the bank summary', () => {
+  const rows = [['יתרה', 'מסגרת', 'תאריך נכונות'], ['4,950.00', '10,000', '2026-12-18 12:05:00'], [], ['תאריך', 'תיאור', 'בחובה', 'בזכות', 'היתרה בש"ח'],
+    ['18/12/2026', 'לאומי דביט', '50', '', '* תנועות היום'], ['17/12/2026', 'מאפייה', '20', '', '5000'], ['16/12/2026', 'סופר', '100', '', '5020']];
+  const r = I.bankBalance(rows, I.detectHeader(rows));
+  assert.equal(r.amount, 4950); assert.equal(r.from, 'summary');
+});
+
+await test('paid commitment: one clear payment closes it; two candidates do not', () => {
+  const s = baseState();
+  s.commitments = [{ id: 'c1', name: 'ארנונה', kind: 'expense', amount: 450, dueDate: '2026-12-10', status: 'open', methodId: 'bank' }];
+  const one = F.paidCommitments(s, [{ id: 'p1', kind: 'expense', amount: 450, date: '2026-12-11', merchant: 'עיריית ת"א ארנונה', methodId: 'bank' }]);
+  assert.equal(one.close.length, 1);
+  const two = F.paidCommitments(s, [{ id: 'p1', kind: 'expense', amount: 450, date: '2026-12-11', merchant: 'ארנונה', methodId: 'bank' }, { id: 'p2', kind: 'expense', amount: 450, date: '2026-12-12', merchant: 'ארנונה', methodId: 'bank' }]);
+  assert.equal(two.close.length, 0); assert.equal(two.unsure.length, 1);
+  const none = F.paidCommitments(s, [{ id: 'p3', kind: 'expense', amount: 450, date: '2026-12-11', merchant: 'מכולת', methodId: 'bank' }]);
+  assert.equal(none.close.length + none.unsure.length, 0, 'same amount but nothing in common: not closed');
+});
+await test('auto category: from your own history, marked as estimated, not blocking', () => {
+  const existing = [{ id: 'h1', kind: 'expense', amount: 30, date: '2026-11-01', merchant: 'ארומה דיזנגוף', categoryId: 'fun', methodId: 'credit', source: 'import', issuerCategory: 'מסעדות' },
+    { id: 'h2', kind: 'expense', amount: 30, date: '2026-11-02', merchant: 'קפה גרג', categoryId: 'fun', methodId: 'credit', source: 'import', issuerCategory: 'מסעדות' }];
+  const MH = 'תאריך עסקה,שם בית העסק,קטגוריה,סכום חיוב';
+  const res = rcRun([MH, '10/12/2026,ארומה דיזנגוף,מסעדות,22', '11/12/2026,לנדוור,מסעדות,40', '12/12/2026,חנות חדשה לגמרי,שונות,15'].join('\n'), existing, 'credit', 'credit');
+  const [a, b, c] = res.candidates.map((x) => x.tx);
+  assert.equal(a.categoryId, 'fun'); assert.equal(a.autoCat, 'history'); assert.equal(a.needsReview, false);
+  assert.equal(b.categoryId, 'fun'); assert.equal(b.autoCat, 'issuer');
+  assert.equal(c.needsReview, true, 'nothing to go on: an exception');
+});
+
+await test('health: duplicates from two imports are found; identical rows of one file are not', () => {
+  const s = baseState();
+  s.settings.imports = [{ id: 'A', at: 1, from: '2026-12-01', to: '2026-12-10' }, { id: 'B', at: 2, from: '2026-12-05', to: '2026-12-15' }];
+  const T = (id, b, d, amt, m, extra = {}) => ({ id, kind: 'expense', amount: amt, date: d, merchant: m, methodId: 'bank', source: 'import', importBatch: b, createdAt: b === 'A' ? 1 : 2, ...extra });
+  s.transactions = [
+    T('a1', 'A', '2026-12-06', 5.33, 'רב קו'), T('a2', 'A', '2026-12-06', 5.33, 'רב קו'), // two real rides
+    T('b1', 'B', '2026-12-06', 5.33, 'רב קו'), T('b2', 'B', '2026-12-06', 5.33, 'רב קו'), // same two again
+    T('a3', 'A', '2026-12-07', 50, 'לאומי דביט', { note: '* תנועות היום' }), T('b3', 'B', '2026-12-08', 50, 'סופר יוחננוף', { categoryId: 'food' }),
+    T('a4', 'A', '2026-12-02', 12, 'קפה'), T('a5', 'A', '2026-12-02', 12, 'קפה'),
+  ];
+  const d = diagnose(s, TODAY);
+  const dropped = d.fixes.dupes.map((x) => x.drop.id).sort();
+  assert.equal(d.fixes.dupes.length, 3, JSON.stringify(dropped));
+  assert.ok(dropped.includes('a3'), 'the temporary row that moved a day');
+  assert.ok(!dropped.includes('a4') && !dropped.includes('a5'), 'two identical coffees in one file are real');
+});
+await test('health: a manual entry that the bank file also has is merged; a paid commitment is closed', () => {
+  const s = baseState();
+  s.transactions = [{ id: 'm1', kind: 'expense', amount: 87.5, date: '2026-12-10', merchant: 'סופר שכונה', methodId: 'debit', source: 'manual', categoryId: 'food', createdAt: 1 },
+    { id: 'i1', kind: 'expense', amount: 87.5, date: '2026-12-11', merchant: 'סופר השכונה', methodId: 'debit', source: 'import', importBatch: 'A', createdAt: 2 },
+    { id: 'i2', kind: 'expense', amount: 450, date: '2026-12-09', merchant: 'ארנונה עירייה', methodId: 'bank', source: 'import', importBatch: 'A', createdAt: 2 }];
+  s.commitments = [{ id: 'c1', name: 'ארנונה', kind: 'expense', amount: 450, dueDate: '2026-12-10', status: 'open' }];
+  const d = diagnose(s, TODAY);
+  assert.equal(d.fixes.merges.length, 1); assert.equal(d.fixes.close.length, 1);
 });
 
 console.log(results.map((r) => r.join('  ')).join('\n'));

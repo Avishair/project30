@@ -10,7 +10,7 @@ const budgetKind = (t) => KINDS[t.kind]?.budget !== 0;
 
 // Called after the user chose a category for one or more transactions.
 // Returns an undo function.
-export async function learn(items) {
+export async function learn(items, { force = false } = {}) {
   const rules = store.all('rules');
   const before = [];
   const addedRules = [];
@@ -23,6 +23,8 @@ export async function learn(items) {
     if (rule && !rule.fallback) {
       // A specific rule exists. If it agrees, the user just confirmed it: stop asking for review.
       if (rule.categoryId === t.categoryId && rule.needsReview) { changedRules.push(rule); await store.put('rules', { ...rule, needsReview: false }); }
+      // "Always" for this merchant: the rule follows your correction.
+      else if (force && rule.categoryId !== t.categoryId) { changedRules.push(rule); await store.put('rules', { ...rule, categoryId: t.categoryId, needsReview: false }, { logText: `עודכן כלל: ${rule.match}` }); }
       continue;
     }
     const r = { id: uid('rule-l'), match: t.merchant.trim(), categoryId: t.categoryId, learned: true };
@@ -34,12 +36,13 @@ export async function learn(items) {
   const ids = new Set(items.map((t) => t.id));
   const updates = [];
   for (const t of store.all('transactions')) {
-    if (ids.has(t.id) || !(t.needsReview || !t.categoryId) || !budgetKind(t)) continue;
+    if (ids.has(t.id) || !(t.needsReview || !t.categoryId || t.autoCat) || !budgetKind(t)) continue;
     if (!byMerchant.has(normMerchant(t.merchant))) continue;
     const hit = classify(text(t), t.amount, rulesNow);
     if (!hit || !hit.categoryId) continue;
     before.push(t);
-    updates.push({ ...t, categoryId: hit.categoryId, needsReview: !!hit.needsReview, ruleId: hit.ruleId });
+    const { autoCat, ...rest } = t;
+    updates.push({ ...rest, categoryId: hit.categoryId, needsReview: !!hit.needsReview, ruleId: hit.ruleId });
   }
   if (updates.length) await store.putMany('transactions', updates, { logText: `סווגו אוטומטית ${updates.length} עסקאות מאותם בתי עסק` });
   const undo = async () => {

@@ -8,6 +8,9 @@ import { diffDays, addDays, isoOfInstant } from '../core/dates.js';
 import { h, icon, fmtMoney, fmtDate, barsChart, plant, isPrivate } from '../ui.js';
 import { S, today } from './common.js';
 import { updateBalance } from './finance.js';
+import { openExplain } from './explain.js';
+import * as P from '../core/plan.js';
+import { cycleName, approve } from './plan.js';
 import { quickAdd } from './quickadd.js';
 import { HOME_WIDGETS } from '../core/model.js';
 import { upcomingItems, taskRow, allItems } from './tasks.js';
@@ -26,37 +29,100 @@ function widgetPrefs(state) {
 
 // ---------- Financial area ----------
 function finance(state, t, pref) {
-  const f = F.freeUntilSalary(state, t, { scenario: 'conservative' });
+  const f = F.freeUntilSalary(state, t, { scenario: 'realistic' });
   if (f.status !== 'ok') return emptyFinance(state, f.status);
-  const tz = state.settings.timezone;
-  const age = diffDays(isoOfInstant(f.anchorAt, tz), t);
-  const updated = age <= 0 ? 'עודכן היום' : age === 1 ? 'עודכן אתמול' : `עודכן לפני ${age} ימים`;
-  const negative = f.free < 0;
-  const showFree = pref.vis('projected');
-  const amountText = fmtMoney(f.free);
-  const amount = h('div', { class: `amount money${amountText.length > 8 ? ' long' : ''}${amountText.length > 10 ? ' xlong' : ''}` }, h('bdi', null, amountText));
+  const plan = P.buildPlan(state, t);
+  const cap = P.spendingCapacity(state, t, plan);
+  if (cap.status === 'missing') return emptyFinance(state, 'nobudget', cap.missing);
+  const ok = cap.status === 'ok', est = cap.status === 'estimate', blocked = cap.status === 'blocked';
+  const shown = ok ? cap.amount : est ? cap.estimate : null;
+  const amountText = shown == null ? '' : fmtMoney(shown);
+  const head = shown != null
+    ? h('div', { class: `amount money${est ? ' est' : ''}${amountText.length > 8 ? ' long' : ''}${amountText.length > 10 ? ' xlong' : ''}` }, h('bdi', null, amountText))
+    : h('div', { class: 'fin-missing' }, 'עדיין אין סכום אמין');
+  // One or two short lines, in plain words, only when the number needs a caveat.
+  const say = [];
+  if (blocked) { const bl = cap.blockers[0]; say.push(h('p', { class: 'fin-say warn' }, `${bl.text}. `, h('a', { class: 'link', href: bl.code === 'stale' || bl.code === 'card' ? '#/fin/import' : '#/fin/tx?filter=review' }, bl.action))); }
+  else if (cap.gap > 0) {
+    // Which line is crossed matters: the bank's limit is a real problem; the plan's end-of-cycle target is not.
+    const floorGap = Math.max(0, Math.round((cap.floor - Math.min(...cap.series.map((p) => p.low ?? p.base))) * 100) / 100);
+    if (floorGap > 0) say.push(h('p', { class: 'fin-say warn' }, 'החיובים והצרכים עד המשכורת חוצים את מסגרת הבנק: חסרים ', M(floorGap), '.'));
+    else say.push(h('p', { class: 'fin-say' }, 'יעד סוף המחזור שאישרת כבר לא בהישג: חסרים ', M(cap.gap), '. ', h('a', { class: 'link', href: '#/fin/budget' }, 'לעדכן את התוכנית')));
+  }
+  else if (shown === 0) say.push(h('p', { class: 'fin-say' }, cap.G <= 0 ? 'התקציב להוצאות גמישות במחזור הזה כבר נוצל.'
+    : cap.binding?.kind === 'target' ? 'כדי לעמוד ביעד היציאה מהמינוס, אין כרגע מקום להוצאות גמישות.' : 'אין כרגע כסף פנוי להוצאות גמישות עד המשכורת.'));
+  // What kind of money the figure is - free money, or spending inside the overdraft exit plan. Never the bank's limit.
+  else if (cap.mode === 'free' && shown < cap.G) say.push(h('p', { class: 'fin-say' }, 'זה הכסף הפנוי. מעבר לזה, ההוצאה כבר תגדיל את המינוס.'));
+  else if (cap.mode === 'plan') say.push(h('p', { class: 'fin-say' }, cap.targetEcon != null ? 'בתוך תוכנית היציאה מהמינוס.' : 'הסכום נשען על המינוס.'));
+  if (est && !blocked) say.push(h('p', { class: 'fin-say' }, 'אומדן, עד שתאשר את התוכנית. ',
+    plan.status === 'ok' ? h('button', { class: 'link', type: 'button', onclick: () => approve(plan, undefined, { stay: true }) }, 'לאשר') : h('a', { class: 'link', href: '#/fin/budget' }, 'לתוכנית')));
   const top = h('div', { class: 'fin-top' },
     h('div', { class: 'fin-text' },
-      h('div', { class: 'fin-label' }, negative ? 'פער צפוי עד המשכורת' : 'פנוי עד המשכורת'),
-      showFree ? amount : null,
-      h('div', { class: 'fin-meta' }, h('span', { class: 'nw' }, `משכורת ב-${fmtDate(f.salaryDate)}`), h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', { class: 'nw' }, `עוד ${f.days} ימים`)),
-      h('div', { class: 'fin-meta2' }, 'אומדן', h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'), updated, f.lowIsEarlier ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'), `הנקודה הנמוכה ב-${fmtDate(f.lowDate)}`] : null)),
+      h('div', { class: 'fin-label' }, 'אפשר להוציא עד המשכורת'),
+      head,
+      h('div', { class: 'fin-meta' }, h('span', { class: 'nw' }, `משכורת ב-${fmtDate(f.salaryDate)}`), h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', { class: 'nw' }, `עוד ${f.days} ימים`))),
     h('div', { class: 'fin-plant' }, plant('home', { motion: 'enter' })));
-  const cell = (k, v, id) => (pref.vis(id) ? h('div', { class: 'cell' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, M(v))) : null);
-  const formula = h('div', { class: 'formula', role: 'group', 'aria-label': 'איך מחושב הסכום' },
-    cell('יתרת עו״ש', f.balance, 'balance'),
-    cell('חיובים', f.known + (f.income || 0), 'projected'),
-    cell('הוצאות צפויות', f.estimate, 'projected'));
-  const notes = [];
-  if (negative) notes.push(h('p', { class: 'fin-note' }, 'לפי הנתונים, הכסף לא מספיק עד המשכורת. מסגרת המינוס לא נספרת ככסף פנוי. ', h('a', { class: 'link', href: '#/fin/budget' }, 'מה אפשר להזיז?')));
-  if (f.income) notes.push(h('p', { class: 'fin-note' }, 'החיובים כוללים הכנסה צפויה של ', M(f.income), '.'));
-  if (age > 7) notes.push(h('p', { class: 'fin-note' }, 'היתרה לא עודכנה כבר זמן מה, כך שהאומדן פחות מדויק. ', h('button', { class: 'link', type: 'button', onclick: () => updateBalance() }, 'עדכון יתרה')));
-  return h('section', { class: `fin${negative ? ' negative' : ''}`, 'aria-label': negative ? 'פער צפוי עד המשכורת' : 'פנוי עד המשכורת' },
-    h('a', { class: 'fin-link', href: '#/fin', 'aria-label': isPrivate() ? 'למסך הכסף' : `${negative ? 'פער צפוי' : 'פנוי'} עד המשכורת: ${amountText}. למסך הכסף` }), top, formula, notes);
+  // Two figures that explain the one above: what is in the bank, what will leave it until the salary.
+  const out = Math.round((-(f.known || 0) + (cap.essentialsTotal || 0)) * 100) / 100;
+  const pair = h('div', { class: 'fin-pair' },
+    pref.vis('balance') ? h('div', { class: 'cell' }, h('div', { class: 'k' }, 'בעו״ש עכשיו'), h('div', { class: 'v' }, M(f.balance))) : null,
+    pref.vis('projected') ? h('div', { class: 'cell' }, h('div', { class: 'k' }, 'ירד עד המשכורת'), h('div', { class: 'v' }, M(-out)), h('div', { class: 'fin-meta2' }, 'חיובים וצרכים חיוניים')) : null);
+  const how = h('p', { class: 'fin-how' }, h('button', { class: 'link', type: 'button', onclick: () => openExplain() }, 'איך זה חושב?'));
+  const crossed = cap.series?.length && Math.min(...cap.series.map((p) => p.low ?? p.base)) < cap.floor;
+  return h('section', { class: `fin${crossed ? ' negative' : ''}`, 'aria-label': 'אפשר להוציא עד המשכורת' },
+    h('a', { class: 'fin-link', href: '#/fin', 'aria-label': isPrivate() || shown == null ? 'למסך הכסף' : `אפשר להוציא עד המשכורת: ${amountText}. למסך הכסף` }), top, say, pair, how);
+}
+
+// The cycle, in two figures: what the plan puts aside (or takes off the overdraft) and where that leads.
+function cycleSection(state, t) {
+  const plan = P.buildPlan(state, t);
+  if (plan.status !== 'ok') return null;
+  const exitTxt = plan.exit?.already ? 'לא במינוס' : plan.exit?.insufficient ? 'עוד אין מספיק נתונים' : plan.exit?.range ? (!plan.exit.range[1] ? `לא לפני ${cycleName(plan.exit.range[0])}` : plan.exit.range[0] === plan.exit.range[1] ? cycleName(plan.exit.range[0]) : `${cycleName(plan.exit.range[0])} עד ${cycleName(plan.exit.range[1])}`) : plan.exit ? cycleName(plan.exit.key) : 'אין עודף לצמצום';
+  const cell = (k, v, sub) => h('div', { class: 'cell' }, h('div', { class: 'k' }, k), h('div', { class: typeof v === 'string' ? 'v vtext' : 'v' }, typeof v === 'string' ? v : M(v)), sub ? h('div', { class: 'fin-meta2' }, sub) : null);
+  let cells;
+  if (plan.surplus <= 0) cells = [cell('נשאר בסוף המחזור', 'אין עודף צפוי', plan.gap > 0 ? ['חסרים כ-', M(plan.gap), ' בכל מחזור'] : null), cell('יציאה מהמינוס', plan.inOverdraft ? exitTxt : 'לא במינוס')];
+  else if (plan.inOverdraft) cells = [cell('צפוי להקטין את המינוס', plan.reduce, 'בכל מחזור, לפי התוכנית'), cell('יציאה מהמינוס', exitTxt, plan.exit?.insufficient ? 'יתבהר אחרי שלושה מחזורים מלאים' : null)];
+  else cells = [cell('צפוי לחסוך במחזור', plan.save, 'לפי התוכנית'), cell('מרווח להוצאות לא סדירות', plan.buffer)];
+  return h('section', { class: 'hsec cyc', 'aria-labelledby': 'h-cyc' },
+    h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title', id: 'h-cyc' }, 'המחזור הזה'), h('a', { class: 'link', href: '#/fin/budget' }, 'לתוכנית')),
+    h('div', { class: 'fin-pair' }, cells));
+}
+
+// "Is anything needed from me?" - one line: the most important thing, or a calm "nothing".
+// Two kinds of things, never mixed: what needs an action from you, and what is only for your information.
+function homeItems(state, t) {
+  const al = F.alerts(state, t);
+  const ins = visibleInsights({ ...state, tasks: store.all('tasks'), career: store.all('career') }, t, store.all('decisions'));
+  const review = state.transactions.filter((x) => x.needsReview).length;
+  // Decisions about the plan itself: approve it, or update it when its target is out of reach.
+  let cap = null;
+  try { cap = P.spendingCapacity(state, t, P.buildPlan(state, t)); } catch { cap = null; }
+  const planItems = [];
+  if (cap?.status === 'estimate') planItems.push({ text: 'לאשר את התוכנית של המחזור', href: '#/fin/budget', dot: 'blue' });
+  else if (cap?.status === 'ok' && cap.gap > 0 && cap.binding?.kind === 'target') planItems.push({ text: 'יעד סוף המחזור כבר לא בהישג: כדאי לעדכן את התוכנית', href: '#/fin/budget', dot: 'blue' });
+  const act = [
+    ...al.filter((a) => a.level === 'danger').map((a) => ({ text: a.text, href: a.to, dot: 'red' })),
+    ...planItems,
+    ...ins.filter((x) => x.urgency <= 1 && !(planItems.length && x.ruleId === 'R15')).map((x) => ({ text: x.title, href: '#/suggest', dot: x.urgency === 0 ? 'red' : 'blue' })),
+    ...al.filter((a) => a.level === 'warn').map((a) => ({ text: a.text, href: a.to, dot: 'amber' })),
+    ...(review ? [{ text: `${review} עסקאות מחכות לסיווג`, href: '#/fin/tx?filter=review', dot: 'blue' }] : []),
+  ];
+  const info = [
+    ...al.filter((a) => a.level === 'info' || a.level === 'ok').map((a) => ({ text: a.text, href: a.to })),
+    ...ins.filter((x) => x.urgency > 1).map((x) => ({ text: x.title, href: '#/suggest' })),
+  ];
+  return { act, info };
+}
+const itemRow = (x, cls = 'hrow') => h('a', { class: cls, href: x.href }, x.dot ? h('span', { class: `dot-i ${x.dot}`, 'aria-hidden': 'true' }) : null, h('span', { class: 'grow pv' }, x.text), icon('chevron', 16));
+
+// "Is anything needed from me?" - the first thing that needs action, or a calm "nothing".
+function nextStep(items) {
+  if (items.act.length) return itemRow(items.act[0], 'next-step');
+  return h('p', { class: 'next-step calm' }, 'אין כרגע משהו שדורש ממך פעולה.');
 }
 
 // No balance or no salary date: say what is missing, never show 0 instead.
-function emptyFinance(state, status) {
+function emptyFinance(state, status, missing = null) {
   const hasBalance = (state.anchors || []).length > 0;
   const hasSalary = (state.recurring || []).some((r) => r.active && r.isSalary);
   const hasTx = (state.transactions || []).length > 0;
@@ -65,9 +131,9 @@ function emptyFinance(state, status) {
   return h('section', { class: 'fin empty', 'aria-label': 'אין עדיין מספיק נתונים' },
     h('div', { class: 'fin-top' },
       h('div', { class: 'fin-text' },
-        h('div', { class: 'fin-label' }, 'פנוי עד המשכורת'),
+        h('div', { class: 'fin-label' }, 'אפשר להוציא עד המשכורת'),
         h('div', { class: 'fin-missing' }, 'אין עדיין מספיק נתונים לחישוב.'),
-        h('div', { class: 'fin-meta2' }, status === 'nosalary' ? 'חסר מועד משכורת.' : 'חסרה יתרה עדכנית.')),
+        h('div', { class: 'fin-meta2' }, missing ? `חסר: ${missing.join(', ')}.` : status === 'nosalary' ? 'חסר מועד משכורת.' : 'חסרה יתרה עדכנית.')),
       h('div', { class: 'fin-plant' }, plant('home', { motion: 'enter' }))),
     h('div', { class: 'steps' },
       step(1, hasBalance, 'עדכון יתרת העו״ש', () => updateBalance()),
@@ -98,17 +164,11 @@ function actions() {
 }
 
 // ---------- Below the fold ----------
-function attention(state, t) {
-  const al = F.alerts(state, t);
-  const order = { danger: 0, warn: 1, info: 2, ok: 3 };
-  const items = al.filter((a) => a.type !== 'backup' || al.length < 3).sort((a, b) => order[a.level] - order[b.level]).slice(0, 3);
-  const review = state.transactions.filter((x) => x.needsReview).length;
-  if (!items.length && !review) return null;
-  const lvl = { danger: ['red', 'דחוף'], warn: ['amber', 'לשים לב'], info: ['blue', 'מידע'] };
-  return h('section', { class: 'hsec', 'aria-labelledby': 'h-att' }, h('h2', { class: 'hsec-title', id: 'h-att' }, 'דורש תשומת לב'),
-    h('div', { class: 'rows' },
-      items.map((a) => { const [c, word] = lvl[a.level] || lvl.info; return h('a', { class: 'hrow', href: a.to }, h('span', { class: `dot-i ${c}`, 'aria-hidden': 'true' }), h('span', { class: 'sr-only' }, word + ': '), h('span', { class: 'grow' }, a.text), icon('chevron', 16)); }),
-      review ? h('a', { class: 'hrow', href: '#/fin/tx?filter=review' }, h('span', { class: 'dot-i', 'aria-hidden': 'true' }), h('span', { class: 'grow' }, `${review} עסקאות מחכות לסיווג`), icon('chevron', 16)) : null));
+function attention(items) {
+  const rest = items.act.slice(1, 4);
+  if (!rest.length) return null;
+  return h('section', { class: 'hsec', 'aria-labelledby': 'h-att' }, h('h2', { class: 'hsec-title', id: 'h-att' }, 'עוד דברים לטפל בהם'),
+    h('div', { class: 'rows' }, rest.map((x) => itemRow(x))));
 }
 
 function agenda(t) {
@@ -180,12 +240,12 @@ function road(state, t) {
       barsChart(bars, { width: 170, height: 100, aria: 'הוצאות גמישות לפי מחזור' })));
 }
 
-function insight(state, t) {
-  const recs = visibleInsights({ ...state, tasks: store.all('tasks'), career: store.all('career') }, t, store.all('decisions'));
-  if (!recs.length) return null;
-  return h('section', { class: 'hsec', 'aria-labelledby': 'h-ins' }, h('h2', { class: 'hsec-title', id: 'h-ins' }, 'תובנה'),
-    h('a', { class: 'hrow insight', href: '#/suggest' }, h('span', { class: 'grow' }, h('span', { class: 'ins-t' }, recs[0].title),
-      h('span', { class: 'fin-meta2' }, recs.length > 1 ? `ועוד ${recs.length - 1} המלצות` : 'להמלצה המלאה')), icon('chevron', 16)));
+// For your information only: nothing to do, so it never says "attention".
+function insight(items) {
+  if (!items.info.length) return null;
+  return h('section', { class: 'hsec', 'aria-labelledby': 'h-ins' }, h('h2', { class: 'hsec-title', id: 'h-ins' }, 'לידיעה'),
+    h('div', { class: 'rows' }, items.info.slice(0, 3).map((x) => itemRow(x))),
+    items.info.length > 3 ? h('a', { class: 'link', href: '#/suggest' }, 'עוד תובנות') : null);
 }
 
 export function renderHome() {
@@ -200,7 +260,8 @@ export function renderHome() {
   }
   const wide = matchMedia('(min-width: 960px)').matches;
   // Lower sections in the user's order; a hidden widget is not shown.
-  const lower = [['attention', () => attention(state, t)], ['tasks', () => agenda(t)], ['goals', () => focusGoal(state, t, wide)], ['insight', () => insight(state, t)]]
+  const items = homeItems(state, t);
+  const lower = [['attention', () => attention(items)], ['tasks', () => agenda(t)], ['goals', () => focusGoal(state, t, wide)], ['insight', () => insight(items)]]
     .filter(([id]) => pref.vis(id)).sort((a, b) => pref.order(a[0]) - pref.order(b[0])).map(([, fn]) => fn()).filter(Boolean);
   const roadEl = road(state, t);
   const reviewEl = h('section', { class: 'hsec' }, h('a', { class: 'review-link', href: '#/review' },
@@ -209,10 +270,10 @@ export function renderHome() {
   queueMicrotask(() => fitHero());
   if (wide) {
     return h('div', { class: 'home wide' }, head,
-      h('div', { class: 'home-top' }, fin, actions()),
-      h('div', { class: 'home-lower' }, lower, roadEl, reviewEl));
+      h('div', { class: 'home-top' }, h('div', null, fin, nextStep(items)), actions()),
+      h('div', { class: 'home-lower' }, cycleSection(state, t), lower, roadEl, reviewEl));
   }
-  return h('div', { class: 'home' }, head, fin, actions(), lower, roadEl, reviewEl);
+  return h('div', { class: 'home' }, head, fin, nextStep(items), actions(), cycleSection(state, t), lower, roadEl, reviewEl);
 }
 
 // Keeps the amount, the ₪ sign and the plant from overlapping: shrink the plant to 72px,

@@ -25,7 +25,7 @@ async def main():
         await page.wait_for_selector('text=אין עדיין מספיק נתונים לחישוב')
         await page.goto(URL + '#/settings/data'); await page.wait_for_selector('text=טעינת נתוני ניסיון')
         await page.click('text=טעינת נתוני ניסיון')
-        await page.wait_for_selector('.fin .amount')
+        await page.wait_for_selector('.fin .amount, .fin .fin-missing')
         await page.wait_for_timeout(500)
         await page.screenshot(path='tests/shots/03-home.png', full_page=True)
         for i, r in enumerate(['fin', 'fin/budget', 'fin/tx', 'fin/flow', 'fin/commit', 'fin/afford', 'fin/import', 'goals', 'more', 'settings/general', 'backup', 'settings/security', 'settings/sync', 'trash', 'log']):

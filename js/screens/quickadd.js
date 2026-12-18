@@ -1,6 +1,6 @@
 // Quick expense entry + full transaction editor (same sheet).
 import * as store from '../data/store.js';
-import { KINDS, normMerchant, classify, methodType, occurrences, occurrenceKey, recurringTouchesBank } from '../core/finance.js';
+import { KINDS, normMerchant, classify, methodType, occurrences, occurrenceKey, recurringTouchesBank, bankEffect, currentAnchor, anchorDateOf, anchorLabel } from '../core/finance.js';
 import { addDays } from '../core/dates.js';
 import { h, openSheet, field, input, amountInput, select, seg, toast, num, fmtMoney, fmtDate, confirmDialog } from '../ui.js';
 import { S, today, catOptions, withNewCategory } from './common.js';
@@ -65,9 +65,10 @@ export function quickAdd(existing = null, preset = {}) {
     merchant.addEventListener('blur', suggest);
 
     let methodTouched = false;
+    let onMethod = () => {};
     let methodId = tx.methodId;
     const methodBox = h('div');
-    const setMethod = (id) => { methodId = id; methodBox.replaceChildren(seg(state.methods.map((m) => [m.id, m.name]), methodId, (v) => { methodId = v; methodTouched = true; updateCredit(); })); updateCredit(); };
+    const setMethod = (id) => { methodId = id; methodBox.replaceChildren(seg(state.methods.map((m) => [m.id, m.name]), methodId, (v) => { methodId = v; methodTouched = true; updateCredit(); onMethod(); })); updateCredit(); onMethod(); };
     const kindSel = select(Object.entries(KINDS).map(([k, v]) => [k, v.label]), tx.kind);
     const date = input({ type: 'date', value: tx.date });
     const note = input({ value: tx.note || '', placeholder: 'אופציונלי' });
@@ -103,6 +104,44 @@ export function quickAdd(existing = null, preset = {}) {
     function updateCredit() { creditBox.hidden = methodType(state, methodId) !== 'credit'; }
     setMethod(methodId);
 
+    // Is this money movement already inside the balance? Asked only when it could be: it goes
+    // through the bank account and its date is on or before the day of the saved balance.
+    // Guessing here is what made amounts count twice, so the user answers.
+    const anchor = currentAnchor(state);
+    let inBal = existing && typeof existing.bankIncluded === 'boolean' ? (existing.bankIncluded ? 'yes' : 'no') : null;
+    const inBalBox = h('div', { class: 'field', hidden: true });
+    const needsInBal = () => {
+      if (!anchor || existing?.source?.includes('import')) return false;
+      const probe = { kind: kindSel.value, methodId, amount: 1, date: date.value || today() };
+      const e = bankEffect(probe, state);
+      return !!e && e.date <= anchorDateOf(anchor, state.settings.timezone) && (!existing || (existing.createdAt || 0) > anchor.at || typeof existing.bankIncluded === 'boolean');
+    };
+    const drawInBal = () => {
+      const show = needsInBal();
+      inBalBox.hidden = !show;
+      if (show) inBalBox.replaceChildren(h('span', null, `כבר ירד מהחשבון? (היתרה ${anchorLabel(anchor, state.settings.timezone)})`),
+        seg([['yes', 'כן, כלול ביתרה'], ['no', 'עוד לא ירד']], inBal, (v) => { inBal = v; err.hidden = true; }),
+        h('div', { class: 'tiny muted', style: { margin: '6px 4px 0' } }, 'כך הסכום לא יורד מהיתרה פעמיים.'));
+    };
+    date.addEventListener('change', drawInBal);
+    kindSel.addEventListener('change', drawInBal);
+    onMethod = drawInBal;
+    drawInBal();
+    // Changing the category of a known merchant: for this merchant always, or only this time?
+    let scope = null;
+    const scopeBox = h('div', { class: 'field', hidden: true });
+    const otherCats = existing && existing.merchant ? new Set(state.transactions.filter((t) => t.id !== existing.id && t.categoryId && normMerchant(t.merchant) === normMerchant(existing.merchant)).map((t) => t.categoryId)) : new Set();
+    const drawScope = () => {
+      const changed = existing && existing.merchant && catSel.value && catSel.value !== existing.categoryId;
+      scopeBox.hidden = !changed;
+      if (!changed) return;
+      if (scope == null && otherCats.size <= 1) scope = 'always';
+      scopeBox.replaceChildren(h('span', null, 'לבית העסק הזה'), seg([['always', 'תמיד'], ['once', 'רק הפעם']], scope, (v) => { scope = v; err.hidden = true; }),
+        otherCats.size > 1 ? h('div', { class: 'tiny muted', style: { margin: '6px 4px 0' } }, 'בבית העסק הזה היו בעבר קטגוריות שונות.') : null);
+    };
+    catSel.addEventListener('change', drawScope);
+    const oneOff = h('input', { type: 'checkbox', checked: !!tx.oneOff });
+
     const err = h('div', { class: 'notice red', role: 'alert', hidden: true, style: { marginBottom: '12px' } });
     const save = async () => {
       const a = num(amount.value);
@@ -115,6 +154,12 @@ export function quickAdd(existing = null, preset = {}) {
         chargeDate: chargeDate.value || null, personalShare: sh,
       };
       if (methodType(state, methodId) !== 'credit') { out.installments = 1; out.chargeDate = null; }
+      if (!scopeBox.hidden && !scope) { err.textContent = 'נא לבחור: תמיד או רק הפעם'; err.hidden = false; return; }
+      out.oneOff = oneOff.checked || undefined;
+      if (needsInBal()) {
+        if (!inBal) { err.textContent = 'נא לסמן אם הסכום כבר ירד מהחשבון'; err.hidden = false; inBalBox.scrollIntoView({ block: 'center' }); return; }
+        out.bankIncluded = inBal === 'yes'; out.inBalAt = Date.now();
+      }
       if (splits.length) {
         const parts = splits.map((s) => ({ categoryId: s.categoryId, amount: num(s.amount) })).filter((s) => s.categoryId && s.amount);
         const sum = parts.reduce((x, s) => x + s.amount, 0);
@@ -123,13 +168,13 @@ export function quickAdd(existing = null, preset = {}) {
         if (Math.abs(sum - tgt) > 0.01) { err.textContent = `סכומי הפיצול (${fmtMoney(sum, { decimals: true })}) צריכים להיות שווים ל-${fmtMoney(tgt, { decimals: true })}`; err.hidden = false; return; }
         out.splits = parts; out.categoryId = parts[0].categoryId;
       } else out.splits = null;
-      out.needsReview = false; // a manual save means the user checked it
+      out.needsReview = false; delete out.autoCat; // a manual save means the user checked it
       const saved = await store.put('transactions', out, { logText: existing ? `עסקה עודכנה: ${out.merchant || fmtMoney(a)}` : null });
       if (recurring.checked && !existing) {
         await store.put('recurring', { id: uid('r'), name: out.merchant || 'הוצאה חוזרת', kind: 'expense', amount: a, day: +out.date.slice(8, 10), everyMonths: 1, startDate: addDays(out.date, 1), methodId, categoryId: out.categoryId, active: true }, { logText: 'נוספה הוצאה חוזרת' });
       }
       api.close();
-      afterSave(saved, existing, suggestedCat, state);
+      afterSave(saved, existing, suggestedCat, state, scope);
     };
     const del = existing ? h('button', { class: 'btn secondary', type: 'button', onclick: async () => {
       api.close(); await store.trash('transactions', existing.id);
@@ -142,7 +187,7 @@ export function quickAdd(existing = null, preset = {}) {
       field('בית עסק / תיאור', merchant), dl,
       h('div', { class: 'field' }, h('span', null, 'קטגוריה'), chipsBox, h('div', { style: { marginTop: '8px' } }, catSel), hint),
       h('div', { class: 'field' }, h('span', null, 'אמצעי תשלום'), methodBox),
-      creditBox,
+      creditBox, inBalBox, scopeBox,
       h('details', { class: 'more', open: existing ? true : null },
         h('summary', null, 'פרטים נוספים'),
         field('תאריך', date),
@@ -150,15 +195,17 @@ export function quickAdd(existing = null, preset = {}) {
         field('החלק האישי שלי (בהוצאה משותפת)', share),
         h('div', { class: 'field' }, h('span', null, 'פיצול בין קטגוריות'), splitBox),
         field('הערה', note),
+        h('label', { class: 'check' }, oneOff, h('span', null, 'הוצאה חד-פעמית (לא תיכנס לחישוב ההרגל)')),
         existing ? null : h('label', { class: 'check' }, recurring, h('span', null, 'זו הוצאה חוזרת (כל חודש)'))),
       h('div', { class: 'btn-row mt' }, h('button', { class: 'btn', type: 'submit' }, 'שמירה'), del));
   });
 }
 
-async function afterSave(saved, existing, suggestedCat, state) {
+async function afterSave(saved, existing, suggestedCat, state, scope = 'always') {
   if (existing) {
+    if (saved.categoryId && saved.categoryId !== existing.categoryId && scope === 'once') { toast('העסקה עודכנה. רק הפעם: בית העסק לא שונה'); return; }
     if (saved.categoryId && saved.categoryId !== existing.categoryId) {
-      const res = await learn([saved]);
+      const res = await learn([saved], { force: true });
       toast(`העסקה עודכנה${res.autoClassified ? ` · ועוד ${res.autoClassified} מאותו בית עסק` : ''}${res.rulesAdded ? ' · נשמר כלל לעתיד' : ''}`, { action: res.autoClassified || res.rulesAdded ? 'ביטול' : null, ms: 7000, onAction: () => res.undo() });
     } else toast('העסקה עודכנה');
     return;

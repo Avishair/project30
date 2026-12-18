@@ -15,7 +15,7 @@ import { CONFIG } from '../config.js';
 import { demoData } from './core/model.js';
 import { todayISO } from './core/dates.js';
 
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.5.0';
 const root = document.getElementById('app');
 
 // ---------- Boot ----------
@@ -98,7 +98,7 @@ function previewWelcome() {
     } catch (e) { btn.disabled = false; btn.textContent = 'כניסה לתצוגה'; toast(e.message); }
   } }, 'כניסה לתצוגה');
   gate(h('h1', null, 'תצוגה מקדימה'),
-    h('p', { class: 'muted' }, 'גרסה 1.4.0 לבדיקה. נתוני דמו בלבד, בלי סנכרון ובלי חיבור לאתר החי או לנתונים שלך. כל מה שתזין כאן נשאר בדפדפן הזה בלבד.'),
+    h('p', { class: 'muted' }, `גרסה ${APP_VERSION} לבדיקה. נתוני דמו בלבד, בלי סנכרון ובלי חיבור לאתר החי או לנתונים שלך. כל מה שתזין כאן נשאר בדפדפן הזה בלבד.`),
     h('div', { class: 'notice blue small mb' }, 'אחרי 5 דקות בלי שימוש האפליקציה ננעלת, כמו בגרסה האמיתית. הביטוי הסודי של התצוגה: ', h('b', null, PREVIEW_PASS)),
     btn);
 }
