@@ -538,7 +538,7 @@ body.privacy-cover #app { background: var(--bg); min-height: 100vh; }
 .p30-sway { position: relative; z-index: 1; display: block; -webkit-transform-origin: 50% 97%; transform-origin: 50% 97%; will-change: transform; }
 /* very gentle shading on the figure itself */
 .p30-fig .p30-plant { display: block; width: 100%; height: auto; -webkit-transform-origin: 50% 100%; transform-origin: 50% 100%; will-change: transform;
-  -webkit-filter: drop-shadow(0 5px 7px rgba(22, 23, 25, .10)); filter: drop-shadow(0 5px 7px rgba(22, 23, 25, .10)); -webkit-user-drag: none; }
+  -webkit-filter: drop-shadow(0 4px 6px rgba(22, 23, 25, .075)); filter: drop-shadow(0 4px 6px rgba(22, 23, 25, .075)); -webkit-user-drag: none; }
 /* Explicit values per pose (no custom properties inside keyframes: Safari on iPhone skips those). */
 @keyframes p30-sway-home { 0%, 100% { transform: rotate(-2.4deg); } 50% { transform: rotate(2.4deg); } }
 @keyframes p30-breathe-home { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(0.988, 1.028); } }
