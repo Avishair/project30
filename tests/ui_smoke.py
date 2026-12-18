@@ -22,10 +22,10 @@ async def main():
         await page.screenshot(path='tests/shots/02-recovery.png')
         await page.check('input[type=checkbox]')
         await page.click('text=שמרתי את המפתח')
-        await page.wait_for_selector('text=מתחילים')
+        await page.wait_for_selector('text=אין עדיין מספיק נתונים לחישוב')
         await page.goto(URL + '#/settings/data'); await page.wait_for_selector('text=טעינת נתוני ניסיון')
         await page.click('text=טעינת נתוני ניסיון')
-        await page.wait_for_selector('text=יתרת עו״ש משוערת')
+        await page.wait_for_selector('.fin .amount')
         await page.wait_for_timeout(500)
         await page.screenshot(path='tests/shots/03-home.png', full_page=True)
         for i, r in enumerate(['fin', 'fin/budget', 'fin/tx', 'fin/flow', 'fin/commit', 'fin/afford', 'fin/import', 'goals', 'more', 'settings/general', 'backup', 'settings/security', 'settings/sync', 'trash', 'log']):
@@ -34,8 +34,9 @@ async def main():
         # quick add
         await page.goto(URL + '#/home'); await page.wait_for_timeout(300)
         await page.click('.tabbar .add')
-        await page.wait_for_selector('.sheet.open')
-        await page.fill('.sheet input.amount', '37.5')
+        await page.wait_for_selector('.menu-sheet.open'); await page.click('.menu-sheet .mrow >> nth=0')
+        await page.wait_for_selector('.sheet.open input.amount')
+        await page.fill('.sheet.open input.amount', '37.5')
         await page.fill('.sheet input[list=merchants-dl]', 'קיוסק בדיקה')
         await page.click('.sheet .chip >> nth=0')
         await page.screenshot(path='tests/shots/04-quickadd.png')
@@ -51,18 +52,18 @@ async def main():
         found2 = await page.locator('text=קיוסק בדיקה').count()
         # afford check
         await page.goto(URL + '#/fin/afford'); await page.wait_for_timeout(300)
-        await page.fill('input.amount', '250'); await page.wait_for_timeout(300)
+        await page.fill('.amount-big', '250'); await page.wait_for_selector('.verdict3')
         await page.screenshot(path='tests/shots/05-afford.png', full_page=True)
-        verdict = await page.locator('.notice').first.inner_text()
+        verdict = await page.locator('.verdict3 .v-title').inner_text()
         # lock & unlock with recovery key
         await page.goto(URL + '#/settings/security'); await page.click('button:has-text("נעילה עכשיו")')
         await page.wait_for_selector('text=פתיחת הנתונים')
         await page.fill('input[type=password]', 'wrong pass')
         await page.click('button[type=submit]'); await page.wait_for_selector('text=הביטוי הסודי שגוי', timeout=20000)
-        await page.click('text=שכחתי — שימוש במפתח השחזור')
+        await page.click('text=שכחתי - שימוש במפתח השחזור')
         await page.fill('form input:not([readonly])', rk)
         await page.click('button[type=submit]')
-        await page.wait_for_selector('text=יתרת עו״ש משוערת', timeout=20000)
+        await page.wait_for_selector('.fin', timeout=20000)
         # check IndexedDB holds no plaintext
         raw = await page.evaluate("""async () => { const db = await new Promise(r => { const q = indexedDB.open('project30'); q.onsuccess = () => r(q.result); });
           const all = await new Promise(r => { const q = db.transaction('records').objectStore('records').getAll(); q.onsuccess = () => r(q.result); });

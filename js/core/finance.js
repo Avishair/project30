@@ -1,4 +1,4 @@
-// PROJECT 30 — financial engine. Pure functions, no DOM, no storage.
+// PROJECT 30 - financial engine. Pure functions, no DOM, no storage.
 // "state" is a plain snapshot: { settings, categories, transactions, recurring,
 //   commitments, anchors, budgets, methods, marks, goals, rules }
 // All money values are numbers in ILS. Transaction amounts are positive; the
@@ -16,7 +16,7 @@ export const KINDS = {
   expense:            { label: 'הוצאה',               budget: 1,  bank: -1, income: false },
   refund:             { label: 'החזר / זיכוי',         budget: -1, bank: 1,  income: false },
   income:             { label: 'הכנסה',               budget: 0,  bank: 1,  income: true,  alwaysBank: true },
-  gift:               { label: 'מתנה / חד־פעמי',       budget: 0,  bank: 1,  income: false, alwaysBank: true },
+  gift:               { label: 'מתנה / חד-פעמי',       budget: 0,  bank: 1,  income: false, alwaysBank: true },
   reimbursement:      { label: 'החזר הוצאה משותפת',     budget: -1, bank: 1,  income: false, alwaysBank: true },
   card_bill:          { label: 'חיוב כרטיס אשראי',      budget: 0,  bank: -1, income: false, alwaysBank: true },
   savings_deposit:    { label: 'הפקדה לחיסכון',        budget: 0,  bank: -1, income: false, alwaysBank: true, savings: 1 },
@@ -427,7 +427,7 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
     const date = !due || due < today ? today : due;
     if (date > horizon) continue;
     events.push({ date, amount: r2(sign * Number(c.amount)), label: c.name, source: 'commitment', id: c.id, kind: 'known',
-      note: !due ? 'ללא תאריך — נספר מיידית' : due < today ? 'מועד עבר, טרם סומן כשולם' : '' });
+      note: !due ? 'ללא תאריך - נספר מיידית' : due < today ? 'מועד עבר, טרם סומן כשולם' : '' });
   }
   // Recurring bank items
   for (const r of state.recurring || []) {
@@ -541,6 +541,85 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
   };
 }
 
+// ---------- Free until salary (the home screen's main number) ----------
+// The next salary dates, from the salary recurring item(s), skipping those already received.
+export function salaryDates(state, today, n = 2) {
+  const out = [];
+  for (const r of state.recurring || []) {
+    if (!r.active || r.kind !== 'income' || !r.isSalary) continue;
+    for (const d of occurrences(r, today, addDays(today, 40 * n + 40))) {
+      if (occurrenceDone(state, occurrenceKey(r, d), r)) continue;
+      out.push(d);
+    }
+  }
+  return [...new Set(out)].sort().slice(0, n);
+}
+
+// Transparent formula: balance today - known charges - estimated spending, until the day before the
+// salary. "Free" is the LOWEST point of that path (not only its end), so a charge in the middle is respected.
+export function freeUntilSalary(state, today, { extra = [], scenario = 'realistic' } = {}) {
+  const [s1] = salaryDates(state, today, 1);
+  if (!s1) return { status: 'nosalary' };
+  const horizon = addDays(s1, -1);
+  if (horizon < today) return { status: 'nosalary' };
+  const fc = forecast(state, { today, horizon, includeEstimates: true, extra, scenario });
+  if (fc.unknown) return { status: 'nobalance' };
+  let known = 0, estimate = 0, income = 0, extraSum = 0;
+  for (const e of fc.events) {
+    if (e.date > horizon) continue;
+    if (e.source === 'extra') extraSum += e.amount;
+    else if (e.kind === 'estimate') estimate += e.amount;
+    else if (e.amount > 0) income += e.amount;
+    else known += e.amount;
+  }
+  const end = fc.series.length ? fc.series[fc.series.length - 1].balance : fc.start.balance;
+  return {
+    status: 'ok', salaryDate: s1, days: diffDays(today, s1), balance: fc.start.balance, anchorAt: fc.start.anchor.at,
+    known: r2(known), estimate: r2(estimate), income: r2(income), extra: r2(extraSum),
+    free: fc.min.balance, lowDate: fc.min.date, endBalance: end, lowIsEarlier: fc.min.balance < end - 0.005,
+    series: fc.series, events: fc.events, limit: fc.limit, overLimit: !!fc.overLimit,
+  };
+}
+
+// The cycle after the next salary: the lowest point between that salary and the one after it.
+export function nextCycleFree(state, today, { extra = [], scenario = 'realistic' } = {}) {
+  const [s1, s2] = salaryDates(state, today, 2);
+  if (!s1 || !s2) return null;
+  const fc = forecast(state, { today, horizon: addDays(s2, -1), includeEstimates: true, extra, scenario });
+  if (fc.unknown) return null;
+  const pts = fc.series.filter((p) => p.date >= s1);
+  if (!pts.length) return null;
+  const min = pts.reduce((m, p) => (p.balance < m.balance ? p : m), pts[0]);
+  return { from: s1, to: addDays(s2, -1), free: min.balance, lowDate: min.date, endBalance: pts[pts.length - 1].balance };
+}
+
+// Four budget layers, derived from what each category already is (no new data needed):
+// commitments = fixed, protected = essential, flexible = the other variable ones, future = savings.
+export function categoryLayer(c) {
+  if (c.layer) return c.layer;
+  if (c.group === 'fixed') return 'commit';
+  if (c.group === 'savings' || /חיסכון|קרן|השקע/.test(c.name || '')) return 'future';
+  if (c.essential) return 'protect';
+  return 'flex';
+}
+export const LAYERS = [
+  ['commit', 'התחייבויות', 'שכירות, חשבונות, תשלומים'],
+  ['protect', 'מוגנות', 'מה שהגדרת כחיוני'],
+  ['flex', 'גמישות', 'כל השאר'],
+  ['future', 'בניית העתיד', 'חיסכון ומטרות'],
+];
+export function budgetLayers(state, today) {
+  const bs = budgetSummary(state, today);
+  const by = {};
+  for (const [id, name, desc] of LAYERS) by[id] = { id, name, desc, planned: 0, spent: 0, cats: [] };
+  for (const r of bs.rows) {
+    const c = (state.categories || []).find((x) => x.id === r.id) || r;
+    const L = by[categoryLayer(c)];
+    L.planned = r2(L.planned + r.planned); L.spent = r2(L.spent + r.spent); L.cats.push(r.name);
+  }
+  return { summary: bs, layers: LAYERS.map(([id]) => by[id]) };
+}
+
 // ---------- Savings & goals ----------
 export function savingsBalance(state) {
   let bal = Number(state.settings.savingsOpening) || 0;
@@ -629,28 +708,70 @@ export function affordCheck(state, today, { amount, categoryId, date, methodId, 
       creditTimingUnknown: mt === 'credit' && !state.settings.creditChargeDay,
     };
   }
+  // Until the salary, and the cycle after it (a card charge usually lands there).
+  const freeBefore = freeUntilSalary(state, today);
+  const freeAfter = freeUntilSalary(state, today, { extra });
+  const nextBefore = nextCycleFree(state, today);
+  const nextAfter = nextCycleFree(state, today, { extra });
+  const sal1 = salary ? salary.date : null;
+  const lastCharge = extra.length ? extra[extra.length - 1].date : null;
+  const hitsNextCycle = !!(sal1 && extra.some((e) => e.date >= sal1));
+  const allAfterSalary = !!(sal1 && extra.length && extra.every((e) => e.date >= sal1));
+
   const surplus = plannedSurplus(state, today);
   const overBudgetPart = row ? Math.max(0, thisCycleAmount - Math.max(0, row.left)) : thisCycleAmount;
   const surplusAfter = r2(surplus.surplus - overBudgetPart);
 
-  // Committed essentials between now and the salary
-  const essentialsAtRisk = bank && bank.overLimitAfter && !base.overLimit;
-
-  let verdict, tone;
-  if (essentialsAtRisk) {
-    verdict = 'הרכישה עלולה לפגוע בכיסוי התחייבות קרובה: לפי התחזית היתרה תחרוג ממסגרת המינוס לפני המשכורת.'; tone = 'danger';
-  } else if (bank && bank.overLimitAfter) {
-    verdict = 'כבר לפני הרכישה, התחזית (כולל אומדן צריכה) חורגת ממסגרת המינוס לפני המשכורת. הרכישה תגדיל את החריגה.'; tone = 'danger';
-  } else if (catLeftAfter != null && catLeftAfter < 0) {
-    verdict = 'הרכישה תיצור חריגה מתקציב הקטגוריה.'; tone = 'warn';
-  } else if (bank && bank.lowestAfter < 0 && bank.lowestBefore >= 0) {
-    verdict = 'הרכישה אפשרית, אך תכניס את החשבון למינוס לפני המשכורת.'; tone = 'warn';
-  } else if ((isVariable && inWeek && weekLeftAfter < 0) || monthLeftAfter < 0) {
-    verdict = 'הרכישה אפשרית, אך מצמצמת את מרווח הביטחון.'; tone = 'warn';
-  } else {
-    verdict = 'הרכישה במסגרת התקציב.'; tone = 'ok';
+  // A category with enough room to rebalance (never a protected/essential one).
+  let rebalance = null;
+  if (catLeftAfter != null && catLeftAfter < 0) {
+    const need = r2(-catLeftAfter);
+    const cand = summary.rows.filter((r) => r.id !== categoryId && r.group === 'variable' && !r.essential && r.left >= need).sort((a, b) => b.left - a.left)[0];
+    if (cand) rebalance = { fromId: cand.id, fromName: cand.name, fromLeft: cand.left, amount: need, cycleKey: summary.cycle.key };
   }
-  return { verdict, tone, catLeftAfter, weekLeftAfter, monthLeftAfter, bank, surplusBefore: surplus.surplus, surplusAfter, category: row || null, salary };
+
+  const essentialsAtRisk = bank && bank.overLimitAfter && !base.overLimit;
+  const catName = row ? row.name : 'הקטגוריה';
+  let title, detail, tone;
+  if (!bank) {
+    title = 'אין מספיק מידע להמלצה מדויקת.'; tone = 'info';
+    detail = 'חסרה יתרה עדכנית, ולכן אי אפשר לחשב את ההשפעה על העו״ש.';
+  } else if (essentialsAtRisk) {
+    title = 'נדרשת התאמה לפני הרכישה.'; tone = 'danger';
+    detail = 'לפי התחזית, היתרה תחרוג ממסגרת המינוס לפני המשכורת ועלולה לפגוע בתשלום קרוב.';
+  } else if (bank.overLimitAfter) {
+    title = 'נדרשת התאמה לפני הרכישה.'; tone = 'danger';
+    detail = 'כבר לפני הרכישה התחזית חורגת ממסגרת המינוס לפני המשכורת. הרכישה תגדיל את החריגה.';
+  } else if (hitsNextCycle && nextBefore && nextAfter && nextBefore.free < 0) {
+    title = 'נדרשת התאמה לפני הרכישה.'; tone = 'danger';
+    detail = 'המחזור הבא כבר צפוי להתחיל במינוס, והחיוב יגדיל אותו. אם זה נחוץ, אפשר לפרוס או לחכות.';
+  } else if (hitsNextCycle && nextAfter && nextAfter.free < 0) {
+    title = 'אפשרי עכשיו, אבל המחזור הבא ייכנס למינוס.'; tone = 'warn';
+    detail = 'עד המשכורת התזרים מחזיק, אבל החיוב יורד במחזור הבא ומוריד אותו מתחת לאפס.';
+  } else if (bank.lowestAfter < 0 && bank.lowestBefore >= 0) {
+    title = 'אפשרי, אבל תיכנס למינוס לפני המשכורת.'; tone = 'warn';
+    detail = 'הנקודה הנמוכה בתזרים תרד מתחת לאפס.';
+  } else if (allAfterSalary) {
+    title = catLeftAfter != null && catLeftAfter < 0 ? `אפשרי, על חשבון המחזור הבא. כדאי לאזן את ${catName}.` : 'אפשרי, על חשבון המחזור הבא.';
+    tone = catLeftAfter != null && catLeftAfter < 0 ? 'warn' : 'ok';
+    detail = `עד המשכורת התזרים לא נפגע, כי החיוב יורד ב-${fmtDate(lastCharge)}. זה כסף של המחזור הבא${nextBefore && nextAfter ? `: הפנוי בו יורד מ-${fmtMoney(nextBefore.free)} ל-${fmtMoney(nextAfter.free)}` : ''}.`;
+  } else if (catLeftAfter != null && catLeftAfter < 0) {
+    title = `אפשרי. כדאי לאזן את ${catName}.`; tone = 'warn';
+    detail = `הרכישה עוברת את התכנון ב-${fmtMoney(-catLeftAfter)}.`;
+  } else if ((isVariable && inWeek && weekLeftAfter < 0) || monthLeftAfter < 0) {
+    title = 'אפשרי, אבל מצמצם את מרווח הביטחון.'; tone = 'warn';
+    detail = monthLeftAfter < 0 ? 'התקציב החודשי עובר את התכנון.' : 'המסגרת השבועית עוברת את התכנון.';
+  } else {
+    title = 'במסגרת התקציב.'; tone = 'ok';
+    detail = 'הרכישה לא עוברת את תקציב הקטגוריה ולא מורידה את התזרים מתחת לאפס.';
+  }
+  const verdict = title;
+  return {
+    verdict, title, detail, tone, catLeftAfter, catLeftBefore: row ? row.left : null, weekLeftAfter, monthLeftAfter, bank,
+    surplusBefore: surplus.surplus, surplusAfter, category: row || null, salary, rebalance,
+    freeBefore: freeBefore.status === 'ok' ? freeBefore.free : null, freeAfter: freeAfter.status === 'ok' ? freeAfter.free : null,
+    nextBefore, nextAfter, hitsNextCycle, charges: extra.map((e) => ({ date: e.date, amount: -e.amount })), methodType: mt,
+  };
 }
 
 // ---------- Alerts ----------
@@ -662,21 +783,21 @@ export function alerts(state, today) {
   const horizon = salary ? addDays(salary.date, -1) : addDays(today, 31);
   const fc = forecast(state, { today, horizon, includeEstimates: false });
   if (!fc.unknown && enabled('coverage')) {
-    if (fc.overLimit) out.push({ level: 'danger', type: 'coverage', text: `לפי ההתחייבויות הידועות, היתרה צפויה לחרוג ממסגרת המינוס ב־${fmtDate(fc.overLimit.date)}.`, to: '#/fin/flow' });
-    else if (fc.negative && fc.start.balance >= 0) out.push({ level: 'warn', type: 'coverage', text: `היתרה צפויה לרדת למינוס ב־${fmtDate(fc.negative.date)}.`, to: '#/fin/flow' });
+    if (fc.overLimit) out.push({ level: 'danger', type: 'coverage', text: `לפי ההתחייבויות הידועות, היתרה צפויה לחרוג ממסגרת המינוס ב-${fmtDate(fc.overLimit.date)}.`, to: '#/fin/flow' });
+    else if (fc.negative && fc.start.balance >= 0) out.push({ level: 'warn', type: 'coverage', text: `היתרה צפויה לרדת למינוס ב-${fmtDate(fc.negative.date)}.`, to: '#/fin/flow' });
   }
   if (enabled('upcoming')) {
     const soon = addDays(today, 3);
     for (const c of state.commitments || []) {
-      if (c.status === 'open' && c.dueDate && c.dueDate <= soon) out.push({ level: 'info', type: 'upcoming', text: `${c.name}: ${fmtMoney(c.amount)} ${c.dueDate < today ? 'באיחור — האם כבר שולם?' : 'ב־' + fmtDate(c.dueDate)}`, to: '#/fin/commit' });
+      if (c.status === 'open' && c.dueDate && c.dueDate <= soon) out.push({ level: 'info', type: 'upcoming', text: `${c.name}: ${fmtMoney(c.amount)} ${c.dueDate < today ? 'באיחור - האם כבר שולם?' : 'ב-' + fmtDate(c.dueDate)}`, to: '#/fin/commit' });
     }
-    if (!fc.unknown) for (const e of fc.events) if (e.source === 'recurring' && e.date <= soon && e.amount < 0) out.push({ level: 'info', type: 'upcoming', text: `${e.label}: ${fmtMoney(-e.amount)} ב־${fmtDate(e.date)}`, to: '#/fin/flow' });
+    if (!fc.unknown) for (const e of fc.events) if (e.source === 'recurring' && e.date <= soon && e.amount < 0) out.push({ level: 'info', type: 'upcoming', text: `${e.label}: ${fmtMoney(-e.amount)} ב-${fmtDate(e.date)}`, to: '#/fin/flow' });
   }
   if (enabled('budget')) {
     const bs = budgetSummary(state, today);
     for (const r of bs.rows) {
       if (r.over > 0) out.push({ level: 'warn', type: 'budget', text: `חריגה של ${fmtMoney(r.over)} בקטגוריה ${r.name}.`, to: '#/fin/budget' });
-      else if (r.forecastOver > 0) out.push({ level: 'info', type: 'budget', text: `בקצב הנוכחי צפויה חריגה של כ־${fmtMoney(r.forecastOver)} ב${r.name}.`, to: '#/fin/budget' });
+      else if (r.forecastOver > 0) out.push({ level: 'info', type: 'budget', text: `בקצב הנוכחי צפויה חריגה של כ-${fmtMoney(r.forecastOver)} ב${r.name}.`, to: '#/fin/budget' });
     }
   }
   if (enabled('milestones')) {
@@ -684,7 +805,7 @@ export function alerts(state, today) {
     for (const g of state.goals || []) {
       if (g.status === 'archived' || g.status === 'done') continue;
       for (const m of g.milestones || []) if (!m.done && m.date && m.date <= soon) {
-        out.push({ level: m.date < today ? 'warn' : 'info', type: 'milestones', text: `${m.title} — ${m.date < today ? 'עבר המועד' : fmtDate(m.date)}`, to: '#/goals' });
+        out.push({ level: m.date < today ? 'warn' : 'info', type: 'milestones', text: `${m.title} - ${m.date < today ? 'עבר המועד' : fmtDate(m.date)}`, to: '#/goals' });
       }
     }
   }
@@ -707,14 +828,14 @@ export function alerts(state, today) {
 const nf0 = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 0 });
 const nf2 = new Intl.NumberFormat('he-IL', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 export function fmtMoney(n, { sign = false, decimals = false } = {}) {
-  if (n == null || !Number.isFinite(Number(n))) return '—';
+  if (n == null || !Number.isFinite(Number(n))) return '-';
   const v = Number(n);
   const s = (decimals ? nf2 : nf0).format(Math.abs(v));
-  const minus = v < 0 ? '−' : sign && v > 0 ? '+' : '';
-  return `${minus}${s} ₪`;
+  const minus = v < 0 ? '-' : sign && v > 0 ? '+' : '';
+  return `${minus}₪${s}`;
 }
 export function fmtDate(iso, opts = {}) {
-  if (!iso) return '—';
+  if (!iso) return '-';
   const [y, m, d] = iso.split('-');
   return opts.year ? `${+d}.${+m}.${y}` : `${+d}.${+m}`;
 }

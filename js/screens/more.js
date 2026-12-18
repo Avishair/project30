@@ -1,3 +1,4 @@
+import { CONFIG } from '../../config.js';
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
 import * as db from '../data/db.js';
@@ -33,8 +34,8 @@ export function renderSettings() {
   return h('div', null, topbar('הגדרות', { back: '#/more' }),
     navList([
       ['#/settings/general', 'כללי וכספים', 'שם, מחזור תקציב, מינוס, שכר, קרן ביטחון'],
+      ['#/settings/home', 'מסך הבית', 'אילו רכיבים יופיעו ובאיזה סדר'],
       ['#/settings/priorities', 'שלוש העדיפויות', null],
-      ['#/settings/home', 'מסך הבית', 'אילו רכיבים להציג ובאיזה סדר'],
       ['#/fin/budget', 'קטגוריות ותקציב', null],
       ['#/settings/methods', 'אמצעי תשלום', null],
       ['#/settings/rules', 'כללי סיווג', 'בתי עסק → קטגוריות'],
@@ -70,7 +71,7 @@ export function renderGeneral() {
   const n = (el) => (el.value === '' ? null : num(el.value));
   const save = async () => {
     const day = parseInt(f.cycleStartDay.value, 10);
-    if (!(day >= 1 && day <= 28)) return toast('יום תחילת המחזור: 1–28');
+    if (!(day >= 1 && day <= 28)) return toast('יום תחילת המחזור: 1-28');
     try { new Intl.DateTimeFormat('en', { timeZone: f.timezone.value }); } catch { return toast('אזור זמן לא תקין'); }
     const nums = ['overdraftLimit', 'savingsOpening', 'emergencyFundTarget', 'currentNet', 'currentGross', 'netTarget', 'netMin', 'grossTarget', 'grossMinSwitch'];
     if (nums.some((k) => Number.isNaN(n(f[k])))) return toast('יש סכום לא תקין');
@@ -87,7 +88,7 @@ export function renderGeneral() {
     h('section', { class: 'card glass' }, h('h2', null, 'פרופיל'), h('div', { class: 'grid2' }, field('שם (לברכה)', f.profileName), field('שם המערכת', f.appName)), field('שנת היעד', f.targetYear)),
     h('section', { class: 'card glass' }, h('h2', null, 'מחזור ותזרים'),
       h('div', { class: 'grid2' }, field('יום תחילת מחזור תקציב', f.cycleStartDay), field('תחילת שבוע', f.weekStart)),
-      field('מסגרת מינוס מאושרת', f.overdraftLimit, 'מגבלת אשראי — לא כסף פנוי לצריכה.'),
+      field('מסגרת מינוס מאושרת', f.overdraftLimit, 'מגבלת אשראי - לא כסף פנוי לצריכה.'),
       field('יום חיוב כרטיס האשראי (אם ידוע)', f.creditChargeDay, 'משמש רק בבדיקת רכישה. בלי ערך, הרכישה מונחת כיורדת מיד (שמרני).'),
       field('אזור זמן', f.timezone)),
     h('section', { class: 'card glass' }, h('h2', null, 'חיסכון'), field('יתרת חיסכון נזיל התחלתית', f.savingsOpening), field('יעד קרן ביטחון', f.emergencyFundTarget)),
@@ -96,7 +97,7 @@ export function renderGeneral() {
       checkbox('הברוטו אומת מול תלוש שכר', grossVerified, (v) => { grossVerified = v; }),
       h('div', { class: 'grid2 mt' }, field('יעד נטו רצוי', f.netTarget), field('יעד נטו מינימלי', f.netMin)),
       h('div', { class: 'grid2' }, field('יעד ברוטו', f.grossTarget), field('רף ברוטו למעבר עבודה', f.grossMinSwitch)),
-      h('p', { class: 'tiny muted', style: { margin: 0 } }, 'יעדי ברוטו ונטו נשמרים בנפרד. אין כאן חישוב מס — הקשר ביניהם יאומת מתלושים אמיתיים.')),
+      h('p', { class: 'tiny muted', style: { margin: 0 } }, 'יעדי ברוטו ונטו נשמרים בנפרד. אין כאן חישוב מס - הקשר ביניהם יאומת מתלושים אמיתיים.')),
     h('section', { class: 'card glass' }, h('h2', null, 'גיבוי'), field('תזכורת לגיבוי כל (ימים)', f.backupReminderDays)),
     h('button', { class: 'btn block', onclick: save }, 'שמירה'));
 }
@@ -151,7 +152,7 @@ export function renderMethods() {
       h('div', { class: 'btn-row mt' }, h('button', { class: 'btn', type: 'submit' }, 'שמירה'),
         m0 ? h('button', { class: 'btn secondary', type: 'button', onclick: async () => { api.close(); await store.trash('methods', m0.id); } }, 'מחיקה') : null));
   });
-  return h('div', null, topbar('אמצעי תשלום', { back: '#/settings', actions: [h('button', { class: 'btn small', onclick: () => sheet(null) }, 'הוספה')] }),
+  return h('div', null, topbar('אמצעי תשלום', { back: '#/settings', actions: [h('button', { class: 'btn small primary', onclick: () => sheet(null) }, 'הוספה')] }),
     st.methods.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, st.methods.map((m) => h('button', { class: 'row', onclick: () => sheet(m) }, h('div', { class: 'grow' }, h('div', { class: 'title' }, m.name), h('div', { class: 'meta' }, METHOD_TYPES[m.type])),
       store.settings().favorites?.methodId === m.id ? h('span', { class: 'pill' }, 'ברירת מחדל') : null))) : empty('אין אמצעי תשלום.'),
     h('p', { class: 'tiny muted' }, 'אין לשמור כאן מספרי חשבון או כרטיס.'));
@@ -159,7 +160,7 @@ export function renderMethods() {
 
 export function renderRules() {
   const st = S();
-  const catN = (id) => st.categories.find((c) => c.id === id)?.name || '—';
+  const catN = (id) => st.categories.find((c) => c.id === id)?.name || '-';
   const sheet = (r0) => openSheet(r0 ? 'עריכת כלל' : 'כלל סיווג חדש', (api) => {
     const match = input({ value: r0?.match || '', placeholder: 'חלק משם בית העסק' });
     const cat = select(catOptions(st), r0?.categoryId);
@@ -176,13 +177,13 @@ export function renderRules() {
       h('div', { class: 'grid2' }, field('מסכום', min), field('עד סכום', max)),
       field('החלק האישי שלי באחוזים (לחשבון משותף, למשל 50)', share),
       checkbox('לסמן לבדיקה (הסיווג לא ודאי)', review, (v) => { review = v; }),
-      checkbox('כלל כללי — להפעיל רק אם אין כלל ספציפי יותר', fallback, (v) => { fallback = v; }),
+      checkbox('כלל כללי - להפעיל רק אם אין כלל ספציפי יותר', fallback, (v) => { fallback = v; }),
       h('div', { class: 'btn-row mt' }, h('button', { class: 'btn', type: 'submit' }, 'שמירה'),
         r0 ? h('button', { class: 'btn secondary', type: 'button', onclick: async () => { api.close(); await store.trash('rules', r0.id); } }, 'מחיקה') : null));
   });
-  return h('div', null, topbar('כללי סיווג', { back: '#/settings', actions: [h('button', { class: 'btn small', onclick: () => sheet(null) }, 'הוספה')] }),
+  return h('div', null, topbar('כללי סיווג', { back: '#/settings', actions: [h('button', { class: 'btn small primary', onclick: () => sheet(null) }, 'הוספה')] }),
     st.rules.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, st.rules.map((r) => h('button', { class: 'row', onclick: () => sheet(r) },
-      h('div', { class: 'grow' }, h('div', { class: 'title' }, r.match), h('div', { class: 'meta' }, `${catN(r.categoryId)}${r.amountMin != null || r.amountMax != null ? ` · ${r.amountMin ?? 0}–${r.amountMax ?? '∞'} ₪` : ''}${r.sharePct != null && r.sharePct !== '' ? ` · חלקי ${r.sharePct}%` : ''}${r.fallback ? ' · כללי' : ''}${r.needsReview ? ' · לבדיקה' : ''}`))))) : empty('אין כללים עדיין. כשמסווגים בית עסק חדש, המערכת תציע ליצור כלל.'),
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, r.match), h('div', { class: 'meta' }, `${catN(r.categoryId)}${r.amountMin != null || r.amountMax != null ? ` · ${r.amountMin ?? 0}-${r.amountMax ?? '∞'} ₪` : ''}${r.sharePct != null && r.sharePct !== '' ? ` · חלקי ${r.sharePct}%` : ''}${r.fallback ? ' · כללי' : ''}${r.needsReview ? ' · לבדיקה' : ''}`))))) : empty('אין כללים עדיין. כשמסווגים בית עסק חדש, המערכת תציע ליצור כלל.'),
     h('p', { class: 'tiny muted' }, 'הכלל הראשון שמתאים קובע. עסקה בלי כלל מתאים מסומנת לבדיקה ולא מסווגת בכוח.'));
 }
 
@@ -254,6 +255,7 @@ const HE = { methods: 'אמצעי תשלום', categories: 'קטגוריות', r
 
 // ---------- Sync settings ----------
 export function renderSyncSettings() {
+  if (CONFIG.preview) return h('div', null, topbar('סנכרון', { back: '#/more' }), h('div', { class: 'notice blue' }, 'בתצוגה המקדימה אין סנכרון ואין חיבור לשרת. הנתונים כאן הם נתוני דמו, והם נשארים בדפדפן הזה בלבד.'));
   const st = sync.getStatus();
   const box = h('div');
   const stateText = { idle: 'מסונכרן', syncing: 'מסנכרן…', offline: 'לא מקוון / שרת לא זמין', error: 'שגיאה', signedout: 'לא מחובר', local: 'מקומי בלבד' };
@@ -265,14 +267,14 @@ export function renderSyncSettings() {
   append(box, 
     h('section', { class: 'card glass' },
       h('div', { class: 'stack small' },
-        row('מצב', stateText[st.state] || st.state), row('משתמש', sync.currentUserEmail() || '—'),
+        row('מצב', stateText[st.state] || st.state), row('משתמש', sync.currentUserEmail() || '-'),
         row('סנכרון אחרון', st.lastSyncAt ? fmtInstant(st.lastSyncAt) : 'עדיין לא'), row('שינויים שטרם סונכרנו', String(st.pending)),
         row('התנגשויות', String(st.conflicts))),
       st.error ? h('div', { class: 'notice amber small mt' }, st.error) : null,
       h('div', { class: 'btn-row mt' },
         sync.isSignedIn() ? h('button', { class: 'btn', onclick: async () => { await sync.syncNow(); toast(sync.getStatus().error || 'הסנכרון הושלם'); location.hash = '#/settings/sync?t=' + Date.now(); } }, 'סנכרון עכשיו') : h('button', { class: 'btn', onclick: () => connectCloud() }, 'התחברות'),
         st.conflicts ? h('a', { class: 'btn secondary', href: '#/conflicts' }, 'טיפול בהתנגשויות') : null)),
-    h('div', { class: 'notice blue small' }, 'הסנכרון מתבצע כשהאפליקציה פתוחה: בפתיחה, כשהחיבור חוזר, ובכל דקה. כל שינוי נשמר קודם במכשיר, כך שאפשר לעבוד גם בלי אינטרנט. אם Supabase השהה את הפרויקט עקב חוסר פעילות, האפליקציה ממשיכה לעבוד מקומית — נכנסים ללוח הבקרה של Supabase ולוחצים Resume project, והסנכרון יחזור.'),
+    h('div', { class: 'notice blue small' }, 'הסנכרון מתבצע כשהאפליקציה פתוחה: בפתיחה, כשהחיבור חוזר, ובכל דקה. כל שינוי נשמר קודם במכשיר, כך שאפשר לעבוד גם בלי אינטרנט. אם Supabase השהה את הפרויקט עקב חוסר פעילות, האפליקציה ממשיכה לעבוד מקומית - נכנסים ללוח הבקרה של Supabase ולוחצים Resume project, והסנכרון יחזור.'),
     sync.isSignedIn() ? h('button', { class: 'btn secondary block mt', onclick: async () => {
       if (store.pendingCount() && !(await confirmDialog({ title: 'יציאה מהחשבון', text: `${store.pendingCount()} שינויים עדיין לא סונכרנו. הם יישמרו במכשיר ויסונכרנו בהתחברות הבאה.`, confirm: 'יציאה' }))) return;
       await sync.signOut(); toast('יצאת מחשבון הסנכרון'); location.hash = '#/settings/sync?t=' + Date.now();
@@ -292,12 +294,12 @@ export function renderSecurity() {
         h('li', null, 'כל רשומה קשורה לזהות שלה, כך ששינוי של רשומה בשרת או העברתה לרשומה אחרת יתגלו ויידחו.'),
         h('li', null, 'במסד הנתונים, Row Level Security מאפשר לכל משתמש לגשת רק לשורות שלו. גישה ללא התחברות חסומה.'),
         h('li', null, 'אין אנליטיקה, אין פרסומות, אין סקריפטים חיצוניים, ואין חיבור לבנק.'))),
-    h('section', { class: 'card glass' }, h('h2', null, 'מגבלות — חשוב להבין'),
+    h('section', { class: 'card glass' }, h('h2', null, 'מגבלות - חשוב להבין'),
       h('ul', { class: 'small', style: { margin: 0, paddingInlineStart: '18px', lineHeight: 1.7 } },
         h('li', null, 'בלי נעילה אוטומטית, מי שמחזיק את המכשיר פתוח יכול לראות את הנתונים.'),
         h('li', null, 'שרת שנפרץ יכול להחזיר גרסה ישנה של רשומה, וזה עדיין לא מזוהה. התיקון מתוכנן.'),
         h('li', null, 'המסתיר שמופיע כשעוברים לאפליקציה אחרת הוא ניסיון בלבד. ייתכן שהאייפון יצלם את המסך לפניו.'),
-        h('li', null, 'ההצפנה לא מגינה אם קוד האפליקציה עצמו ישונה לרעה (למשל אם חשבון ה-GitHub ייפרץ). לכן חשוב אימות דו־שלבי ב-GitHub.'),
+        h('li', null, 'ההצפנה לא מגינה אם קוד האפליקציה עצמו ישונה לרעה (למשל אם חשבון ה-GitHub ייפרץ). לכן חשוב אימות דו-שלבי ב-GitHub.'),
         h('li', null, 'אובדן הביטוי הסודי וגם מפתח השחזור = אובדן גישה לנתונים. אין דלת אחורית.'),
         h('li', null, 'אין דבר כזה אבטחה מוחלטת. המערכת בנויה כדי שדליפה מהשרת לא תחשוף את המידע שלך.'))),
     lockSection(),
@@ -378,7 +380,7 @@ export function renderBackup() {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     let b;
     try { b = backup.parseBackup(await f.text()); } catch (ex) { return toast(ex.message); }
-    if (!(await confirmDialog({ title: 'שחזור מגיבוי', text: `גיבוי מ־${new Date(b.createdAt).toLocaleString('he-IL')} עם ${b.records.length} רשומות. המצב הנוכחי יוחלף (תיווצר קודם נקודת שחזור).`, confirm: 'שחזור', danger: true }))) return;
+    if (!(await confirmDialog({ title: 'שחזור מגיבוי', text: `גיבוי מ-${new Date(b.createdAt).toLocaleString('he-IL')} עם ${b.records.length} רשומות. המצב הנוכחי יוחלף (תיווצר קודם נקודת שחזור).`, confirm: 'שחזור', danger: true }))) return;
     const run = async (secret) => {
       const n = await backup.restoreBackup(b, { currentDek: storeKey(), secret });
       toast(`שוחזרו ${n} רשומות`); location.hash = '#/home';
@@ -396,13 +398,44 @@ export function renderBackup() {
       });
     }
   } });
+  // "Check a backup file": decrypts in memory and reports; never restores or writes.
+  const checkIn = h('input', { type: 'file', accept: '.json,application/json', class: 'sr-only', id: 'check-file', onchange: async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    let b;
+    try { b = backup.parseBackup(await f.text()); } catch (ex) { return toast(ex.message); }
+    const HE = { transactions: 'עסקאות', categories: 'קטגוריות', methods: 'אמצעי תשלום', budgets: 'תקציבים', recurring: 'תשלומים קבועים', commitments: 'התחייבויות', anchors: 'עדכוני יתרה', goals: 'מטרות', tasks: 'משימות', docs: 'מסמכים ומחשבות', career: 'קריירה', rules: 'כללי סיווג', settings: 'הגדרות', decisions: 'החלטות' };
+    const report = (res) => openSheet(res.failed ? 'בגיבוי יש רשומות שלא נפתחו' : 'קובץ הגיבוי תקין', () => h('div', null,
+      h('div', { class: `notice ${res.failed ? 'red' : 'green'}` }, res.failed
+        ? `${res.ok} מתוך ${res.total} רשומות נפתחו. ${res.failed} לא נפתחו - לא כדאי להסתמך על הקובץ הזה. כדאי ליצור גיבוי חדש.`
+        : `כל ${res.total} הרשומות נפתחו בהצלחה עם המפתח. אפשר לשחזר מהקובץ הזה.`),
+      h('p', { class: 'small muted' }, `נוצר ב-${new Date(res.createdAt).toLocaleString('he-IL')}. ${res.sameVault ? 'הגיבוי שייך לכספת הזו.' : 'הגיבוי שייך לכספת אחרת, והביטוי שהזנת פותח אותו.'}`),
+      h('div', { class: 'card glass list', style: { padding: 0 } }, Object.entries(res.byCollection).sort((x, y) => y[1] - x[1]).map(([c, n]) =>
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, HE[c] || c)), h('div', { class: 'end num' }, String(n))))),
+      h('p', { class: 'tiny muted mt' }, 'זו בדיקה בלבד: שום דבר לא נשמר, לא שוחזר ולא נשלח לענן.')));
+    const run = async (secret) => report(await backup.verifyBackup(b, { currentDek: storeKey(), secret }));
+    try { await run(null); }
+    catch (ex) {
+      if (ex.message !== 'NEED_SECRET') return toast(ex.message);
+      openSheet('בדיקת הגיבוי', (api) => {
+        const p = input({ type: 'password', autocomplete: 'off' });
+        let rec = false;
+        return h('form', { onsubmit: async (ev) => { ev.preventDefault(); const v = p.value; p.value = ''; try { api.close(); await run(rec ? { recovery: v } : { passphrase: v }); } catch (e2) { toast(e2.message); } } },
+          h('p', { class: 'small muted' }, 'הקובץ הוצפן במפתח של כספת אחרת. הזן את הביטוי הסודי שהיה בשימוש כשהגיבוי נוצר, או את מפתח השחזור. הבדיקה נעשית במכשיר בלבד ושום דבר לא נשמר.'),
+          field('ביטוי סודי / מפתח שחזור', p), checkbox('זה מפתח שחזור', false, (v) => { rec = v; p.type = v ? 'text' : 'password'; }),
+          h('button', { class: 'btn block', type: 'submit' }, 'בדיקה'));
+      });
+    }
+  } });
   append(box, topbar('גיבוי ושחזור', { back: '#/more' }),
     h('section', { class: 'card glass' }, h('h2', null, 'גיבוי מוצפן לקובץ'),
       h('p', { class: 'small', style: { marginTop: 0 } }, 'קובץ JSON מוצפן עם כל הנתונים. לשחזור צריך את הביטוי הסודי או את מפתח השחזור. באייפון: בחר "שמירה בקבצים" ← iCloud Drive.'),
       h('div', { class: 'small muted mb' }, `גיבוי אחרון: ${s.lastBackupAt ? fmtInstant(s.lastBackupAt) : 'עדיין לא'}`),
-      h('button', { class: 'btn', onclick: async () => { const r = await backup.exportBackup(); if (r !== 'cancelled') toast('הגיבוי נוצר'); } }, 'יצירת גיבוי')),
+      h('button', { class: 'btn', onclick: async () => { const r = await backup.exportBackup(); if (r !== 'cancelled') toast('הגיבוי נוצר', { plant: 'success' }); } }, 'יצירת גיבוי')),
     h('section', { class: 'card glass' }, h('h2', null, 'שחזור מקובץ גיבוי'),
       h('label', { for: 'restore-file', class: 'btn secondary', style: { cursor: 'pointer' } }, 'בחירת קובץ גיבוי'), fileIn),
+    h('section', { class: 'card glass' }, h('h2', null, 'בדיקת קובץ גיבוי'),
+      h('p', { class: 'small', style: { marginTop: 0 } }, 'בודק שאפשר לפתוח את כל הרשומות בקובץ, בלי לשחזר ובלי לשנות שום דבר.'),
+      h('label', { for: 'check-file', class: 'btn secondary', style: { cursor: 'pointer' } }, 'בדיקת קובץ'), checkIn),
     h('div', { class: 'section-title' }, 'נקודות שחזור במכשיר'),
     h('p', { class: 'tiny muted', style: { margin: '0 4px 10px' } }, 'נוצרות אוטומטית לפני ייבוא, שחזור ופעולות גדולות (8 אחרונות). הן לא מחליפות גיבוי לקובץ.'),
     snaps);
@@ -430,7 +463,7 @@ export function renderConflicts() {
   const list = store.conflicts();
   const show = (o) => o ? Object.entries(o).filter(([k]) => !['createdAt', 'updatedAt', 'history'].includes(k)).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v).slice(0, 80) : v}`).join('\n') : '(נמחק)';
   return h('div', null, topbar('התנגשויות סנכרון', { back: '#/more' }),
-    h('p', { class: 'small muted' }, 'אותו פריט נערך בשני מכשירים לפני שהספיק להסתנכרן. בחר איזו גרסה לשמור — שום דבר לא נמחק בלי החלטה שלך.'),
+    h('p', { class: 'small muted' }, 'אותו פריט נערך בשני מכשירים לפני שהספיק להסתנכרן. בחר איזו גרסה לשמור - שום דבר לא נמחק בלי החלטה שלך.'),
     list.length ? list.map((c) => h('section', { class: 'card glass' }, h('h2', null, `${COLL_HE[c.collection] || c.collection}: ${c.local?.name || c.local?.merchant || c.remote?.name || c.remote?.merchant || c.id}`),
       h('div', { class: 'grid2' },
         h('div', null, h('div', { class: 'title small' }, 'במכשיר הזה'), h('pre', { class: 'tiny', style: { whiteSpace: 'pre-wrap', direction: 'rtl' } }, show(c.local)), h('button', { class: 'btn small block', onclick: () => store.resolveConflict(c.key, 'local') }, 'לשמור את גרסת המכשיר הזה')),

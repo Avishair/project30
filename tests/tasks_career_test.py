@@ -13,18 +13,18 @@ async def main():
         await page.goto(URL+'#/settings/data'); await page.set_input_files('#seed-file', 'tests/fixture-seed.json'); await page.click('.sheet button.btn:has-text("ייבוא")'); await page.wait_for_timeout(900)
         # tasks
         await page.goto(URL+'#/tasks?view=all'); await page.wait_for_timeout(400)
-        n_all = await page.locator('.row').count()
-        await page.click('text=משימה חדשה'); await page.fill('.sheet input[placeholder="מה צריך לעשות?"]', 'לבדוק תלוש שכר')
+        n_all = await page.locator('.trow').count()
+        await page.click('.add-row'); await page.fill('.sheet input[placeholder="מה צריך לעשות?"]', 'לבדוק תלוש שכר')
         await page.evaluate("document.querySelector('.sheet input[type=date]').value = new Date().toISOString().slice(0,10)")
-        await page.click('.sheet button:has-text("הוספת תת־משימה")'); await page.fill('.sheet .flex input:not([type=checkbox])', 'להוריד מהפורטל')
+        await page.click('.sheet button:has-text("הוספת תת-משימה")'); await page.fill('.sheet .flex input:not([type=checkbox])', 'להוריד מהפורטל')
         await page.click('.sheet button[type=submit]'); await page.wait_for_timeout(500)
         await page.goto(URL+'#/tasks?view=today'); await page.wait_for_timeout(400)
         today_has = await page.locator('text=לבדוק תלוש שכר').count()
         await page.screenshot(path='tests/shots/16-tasks.png', full_page=True)
         # toggle a milestone from the tasks list
         await page.goto(URL+'#/tasks?view=all'); await page.wait_for_timeout(300)
-        ms = page.locator('.row', has_text='הכנת קייס').first
-        await ms.locator('input[type=checkbox]').check(); await page.wait_for_timeout(500)
+        ms = page.locator('.trow', has_text='הכנת קייס').first
+        await ms.locator('.tcheck').click(); await page.wait_for_timeout(500)
         done_in_goal = await page.evaluate("import('./js/data/store.js').then(s => s.get('goals','g-2').milestones.find(m=>m.title.includes('קייס')).done)")
         # ICS
         async with page.expect_download() as dl: 
@@ -41,7 +41,7 @@ async def main():
         clip = await page.evaluate("navigator.clipboard.readText()")
         await page.screenshot(path='tests/shots/18-talk.png', full_page=True)
         await page.goto(URL+'#/career?tab=overview'); await page.wait_for_timeout(300)
-        await page.click('button:has-text("תיעוד בקשה")'); await page.fill('.sheet input[placeholder="עם מי"]', 'רותם')
+        await page.click('button:has-text("בקשה חדשה")'); await page.fill('.sheet input[placeholder="עם מי"]', 'רותם')
         await page.evaluate("document.querySelectorAll('.sheet input[type=date]')[1].value = '2027-01-17'"); await page.click('.sheet button[type=submit]'); await page.wait_for_timeout(500)
         follow = await page.evaluate("import('./js/data/store.js').then(s => s.all('tasks').filter(t=>t.title.includes('מעקב')).map(t=>t.dueDate))")
         await page.goto(URL+'#/career?tab=opps'); await page.wait_for_timeout(300)

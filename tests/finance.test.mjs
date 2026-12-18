@@ -172,7 +172,7 @@ await test('afford check verdicts', () => {
   const ok = F.affordCheck(s, TODAY, { amount: 50, categoryId: 'fun', date: TODAY, methodId: 'credit' });
   assert.equal(ok.tone, 'ok');
   const over = F.affordCheck(s, TODAY, { amount: 400, categoryId: 'fun', date: TODAY, methodId: 'credit' });
-  assert.match(over.verdict, /חריגה/);
+  assert.equal(over.tone, 'warn'); assert.ok(over.catLeftAfter < 0); assert.match(over.title, /לאזן/);
   const danger = F.affordCheck(s, TODAY, { amount: 4000, categoryId: 'fun', date: TODAY, methodId: 'debit' });
   assert.equal(danger.tone, 'danger');
 });
@@ -406,6 +406,73 @@ await test('brief 4.2 example: 1,200 − 750 − 200 ≤ 250 free before salary'
   const fc = F.forecast(st, { today: '2026-12-06', horizon: '2027-01-05', includeEstimates: true });
   assert.ok(fc.beforeSalary.endBalance <= 250 + 0.001, `got ${fc.beforeSalary.endBalance}`);
   assert.ok(fc.beforeSalary.endBalance >= 249.99);
+});
+
+// ---------- Stage 1: free until salary, next cycle ----------
+await test('free until salary = balance + income - known - estimate, lowest point respected', () => {
+  const st = baseState({ settings: { creditChargeDay: 10 } });
+  const f = F.freeUntilSalary(st, TODAY);
+  assert.equal(f.status, 'ok'); assert.equal(f.salaryDate, '2027-01-05');
+  assert.ok(Math.abs(f.balance + f.income + f.known + f.estimate - f.endBalance) < 0.02, JSON.stringify(f));
+  assert.ok(f.free <= f.endBalance);
+  assert.equal(f.free, Math.min(...f.series.map((p) => p.balance)));
+});
+await test('free until salary: no salary or no balance → not computed (no invented number)', () => {
+  assert.equal(F.freeUntilSalary(baseState({ recurring: [] }), TODAY).status, 'nosalary');
+  assert.equal(F.freeUntilSalary(baseState({ anchors: [] }), TODAY).status, 'nobalance');
+});
+await test('credit purchase charged after the salary: not counted until salary, counted in the next cycle', () => {
+  const st = baseState({ settings: { creditChargeDay: 10, overdraftLimit: 5000 } });
+  const r = F.affordCheck(st, TODAY, { amount: 300, categoryId: 'food', date: TODAY, methodId: 'credit' });
+  assert.equal(r.freeBefore, r.freeAfter, 'cash flow until the salary is untouched');
+  assert.ok(r.hitsNextCycle);
+  assert.equal(Math.round((r.nextBefore.free - r.nextAfter.free) * 100), 30000, 'the next cycle carries the 300');
+  assert.match(r.title, /המחזור הבא/);
+});
+await test('a purchase that pushes the next cycle below zero is not called simply "possible"', () => {
+  const st = baseState({ settings: { creditChargeDay: 10, overdraftLimit: 20000 } });
+  const base = F.nextCycleFree(st, TODAY);
+  const amt = Math.ceil(base.free) + 500;
+  const r = F.affordCheck(st, TODAY, { amount: amt, categoryId: 'fun', date: TODAY, methodId: 'credit' });
+  assert.ok(r.nextAfter.free < 0 && r.nextBefore.free >= 0);
+  assert.notEqual(r.tone, 'ok'); assert.match(r.title, /המחזור הבא ייכנס למינוס/);
+});
+await test('rebalance suggestion only from a non-essential category with enough room', () => {
+  const st = baseState({ settings: { creditChargeDay: 10 }, categories: [
+    { id: 'food', name: 'food', group: 'variable', budget: 900, essential: true },
+    { id: 'fun', name: 'fun', group: 'variable', budget: 300 },
+    { id: 'shop', name: 'shop', group: 'variable', budget: 600 }] });
+  const r = F.affordCheck(st, TODAY, { amount: 450, categoryId: 'fun', date: TODAY, methodId: 'credit' });
+  assert.equal(r.rebalance.fromId, 'shop'); assert.equal(r.rebalance.amount, 150);
+});
+await test('budget layers: derived from category type, totals preserved', () => {
+  const st = baseState({ categories: [
+    { id: 'rent', name: 'rent', group: 'fixed', budget: 2000 }, { id: 'food', name: 'food', group: 'variable', budget: 900, essential: true },
+    { id: 'fun', name: 'fun', group: 'variable', budget: 300 }, { id: 'sav', name: 'חיסכון', group: 'variable', budget: 400 }] });
+  const { layers, summary } = F.budgetLayers(st, TODAY);
+  assert.deepEqual(layers.map((l) => l.planned), [2000, 900, 300, 400]);
+  assert.equal(layers.reduce((a, l) => a + l.planned, 0), summary.totalPlanned);
+});
+
+await test('import: a Unicode minus sign (U+2212) from a bank file is a negative amount', () => {
+  const rows = I.parseDelimited('תאריך,תיאור,סכום\n01/12/2026,החזר,\u2212120.50\n02/12/2026,קפה,-15\n');
+  const res = I.buildCandidates(rows, { header: I.detectHeader(rows), source: 'bank', methodId: 'b', rules: [], existing: [] });
+  const amounts = res.candidates.map((c) => [c.tx.kind, c.tx.amount]);
+  assert.equal(amounts[0][1], 120.5); assert.equal(amounts[1][1], 15);
+  assert.equal(res.candidates[0].tx.kind, res.candidates[1].tx.kind, 'both are money going out');
+});
+
+await test('afford: card installments - each cycle carries only its own payment', () => {
+  const s = baseState({ settings: { creditChargeDay: 10 } });
+  const one = F.affordCheck(s, TODAY, { amount: 1200, categoryId: 'fun', date: TODAY, methodId: 'credit', installments: 1 });
+  const three = F.affordCheck(s, TODAY, { amount: 1200, categoryId: 'fun', date: TODAY, methodId: 'credit', installments: 3 });
+  assert.equal(three.charges.length, 3, 'three charges');
+  assert.equal(three.charges.reduce((a, c) => a + c.amount, 0), 1200, 'the payments add up to the price');
+  assert.ok(three.charges[0].date < three.charges[1].date && three.charges[1].date < three.charges[2].date, 'one charge per month, in order');
+  if (one.nextBefore && three.nextAfter && one.nextAfter) {
+    assert.equal(Math.round(one.nextBefore.free - three.nextAfter.free), 400, 'the next cycle drops by one payment, not the full price');
+    assert.equal(Math.round(one.nextBefore.free - one.nextAfter.free), 1200, 'a single payment hits the next cycle in full');
+  }
 });
 
 console.log(results.map((r) => r.join('  ')).join('\n'));

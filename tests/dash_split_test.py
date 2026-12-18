@@ -18,7 +18,7 @@ async def main():
         await page.screenshot(path='tests/shots/20-dash.png', full_page=True)
         w = await page.evaluate('document.documentElement.scrollWidth')
         # split in quick add
-        await page.click('.tabbar .add'); await page.wait_for_selector('.sheet.open')
+        await page.click('.tabbar .add'); await page.click('.menu-sheet .mrow >> nth=0'); await page.wait_for_selector('.sheet.open input.amount')
         await page.fill('.sheet input.amount', '900'); await page.fill('.sheet input[list=merchants-dl]', 'העברה לשותף')
         await page.click('.sheet summary'); await page.select_option('.sheet select:not([aria-label])', 'reimbursement') if False else None
         await page.click('.sheet button:has-text("פיצול לכמה קטגוריות")'); await page.wait_for_timeout(200)

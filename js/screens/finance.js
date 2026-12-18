@@ -1,8 +1,8 @@
 import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
 import { addDays, addMonths, isoOfInstant, diffDays } from '../core/dates.js';
-import { h, append, money, progress, fmtMoney, fmtDate, fmtInstant, topbar, field, input, amountInput, select, seg, checkbox, openSheet, toast, num, empty, balanceChart, icon, confirmDialog } from '../ui.js';
-import { S, today, catName, methodName, catOptions, methodOptions, navList, withNewCategory } from './common.js';
+import { h, append, money, progress, fmtMoney, fmtDate, fmtInstant, topbar, field, input, amountInput, select, seg, checkbox, openSheet, toast, num, empty, balanceChart, forecastChart, chartWidth, icon, confirmDialog, plant } from '../ui.js';
+import { S, today, catName, methodName, catOptions, methodOptions, navList, withNewCategory, finTabs } from './common.js';
 import { quickAdd } from './quickadd.js';
 import { learn, suggestFor, meaningful } from './smart.js';
 import { uid } from '../core/model.js';
@@ -10,25 +10,87 @@ import { uid } from '../core/model.js';
 // ---------- Overview ----------
 export function renderFinOverview() {
   const state = S(); const t = today();
-  const bs = F.budgetSummary(state, t);
-  const eb = F.estimatedBalance(state, t);
+  const { summary: bs, layers } = F.budgetLayers(state, t);
+  const f = F.freeUntilSalary(state, t, { scenario: 'conservative' });
   const review = state.transactions.filter((x) => x.needsReview).length;
   const owed = F.openReceivables(state);
   const owedSum = owed.reduce((a, r) => a + r.open, 0);
-  return h('div', null, topbar('כספים', { sub: `מחזור ${fmtDate(bs.cycle.start)}–${fmtDate(bs.cycle.end)}` }),
-    h('div', { class: 'grid2 mb' },
-      h('div', { class: 'card glass' }, h('h2', null, 'יתרה משוערת'), h('div', { class: `mid ${eb && eb.balance < 0 ? 'neg' : ''}` }, eb ? money(eb.balance) : '—')),
-      h('div', { class: 'card glass' }, h('h2', null, 'הוצאות החודש'), h('div', { class: 'mid' }, money(bs.totalSpent)), h('div', { class: 'tiny muted' }, `מתוך ${fmtMoney(bs.totalPlanned)}`))),
-    owed.length ? h('div', { class: 'notice blue small mb' }, `החזרים צפויים מהוצאות משותפות: ${fmtMoney(owedSum, { decimals: true })} (${owed.length}). לא נספרים ככסף עד שמתקבלים.`) : null,
-    navList([
-      ['#/fin/dash', 'לוח הוצאות', 'לאן הלך הכסף: קטגוריות, מגמות, בתי עסק'],
-      ['#/fin/budget', 'תקציב מול ביצוע', `נותר ${fmtMoney(bs.totalLeft)} · שבוע ${fmtMoney(bs.week.left)}`],
-      ['#/fin/tx', 'עסקאות', review ? `${review} עסקאות ממתינות לבדיקה` : `${state.transactions.length} עסקאות`],
-      ['#/fin/flow', 'תזרים ותחזית יתרה', 'מה צפוי לקרות לחשבון'],
-      ['#/fin/commit', 'התחייבויות וחיובים קבועים', `${state.commitments.filter((c) => c.status === 'open').length} פתוחות · ${state.recurring.filter((r) => r.active).length} קבועים`],
-      ['#/fin/afford', 'האם אני יכול להרשות לעצמי?', 'בדיקה לפני רכישה'],
-      ['#/fin/import', 'ייבוא מהבנק ומהאשראי', 'CSV · Excel · הדבקת טקסט'],
-    ]));
+  const day = diffDays(bs.cycle.start, t) + 1;
+  const wide = matchMedia('(min-width: 960px)').matches;
+  const M = (v) => h('span', { class: 'money' }, h('bdi', null, fmtMoney(v)));
+  const age = f.anchorAt ? diffDays(isoOfInstant(f.anchorAt, state.settings.timezone), t) : null;
+  const updated = age == null ? 'עדיין אין יתרה' : age <= 0 ? 'עודכן היום' : age === 1 ? 'עודכן אתמול' : `עודכן לפני ${age} ימים`;
+  const sep = (c) => h('span', { class: 'sep', 'aria-hidden': 'true' }, c);
+
+  // v3 hierarchy: actual balance -> forecast to salary -> upcoming charges -> budget and details.
+  const head = h('header', { class: 'page-head with-cta' }, h('div', { class: 'ph-text' }, h('h1', null, 'כסף'),
+    h('div', { class: 'fin-meta2' }, h('span', { class: 'nw' }, `מחזור מ-${fmtDate(bs.cycle.start)} עד ${fmtDate(bs.cycle.end)}`), sep('·'), h('span', { class: 'nw' }, `יום ${day} מתוך ${bs.cycle.days}`), sep('/'), h('span', { class: 'nw' }, updated))),
+    h('a', { class: 'head-cta p30-action', href: '#/fin/afford' }, icon('scale', 20), 'בדיקת רכישה'));
+
+  const eb = f.status === 'ok' ? null : F.estimatedBalance(state, t);
+  const balNow = f.status === 'ok' ? f.balance : eb ? eb.balance : null;
+  const balance = h('section', { class: 'bal' }, h('div', { class: 'fin-label' }, 'יתרת עו״ש'),
+    h('div', { class: 'bal-row' },
+      balNow != null ? h('div', { class: 'bal-amt money' }, h('bdi', null, fmtMoney(balNow))) : h('div', { class: 'fin-missing' }, 'עדיין לא הוזנה יתרה.'),
+      h('button', { class: 'link', type: 'button', onclick: () => updateBalance() }, 'עדכון יתרה')),
+    eb ? h('div', { class: 'fin-meta2' }, `לפי העדכון מ-${fmtDate(isoOfInstant(eb.anchor.at, state.settings.timezone))}${eb.movementsSince ? ` ועוד ${eb.movementsSince} תנועות שנרשמו מאז` : ''}`) : null);
+
+  let forecast;
+  if (f.status === 'ok') {
+    const neg = f.free < 0;
+    forecast = h('section', { class: 'fsec' },
+      h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title' }, 'עד המשכורת'), h('span', { class: 'fin-meta2' }, 'אומדן שמרני')),
+      h('div', { class: 'chart-wrap' }, forecastChart(f.series, { marks: [], ink: neg ? '#161719' : '#2544E6', limit: f.limit, width: wide ? 640 : chartWidth(640), height: 220, endLabel: fmtMoney(f.free), aria: `תחזית יתרה מהיום עד המשכורת ב-${fmtDate(f.salaryDate)}` })),
+      h('div', { class: 'chart-cap' }, h('span', null, `הזמן משמאל לימין: מהיום עד המשכורת ב-${fmtDate(f.salaryDate)}`), h('a', { class: 'link', href: '#/fin/flow' }, 'לתזרים המלא')),
+      h('div', { class: 'fin-label mt' }, neg ? 'פער צפוי' : 'פנוי צפוי'),
+      h('div', { class: `free-amt money${neg ? ' neg' : ''}` }, h('bdi', null, fmtMoney(f.free))),
+      h('p', { class: 'fin-note' }, M(f.balance), ' עו״ש היום, ', M(f.known), ' חיובים ידועים', f.income ? [', ', M(f.income), ' הכנסות צפויות'] : '', ', ', M(f.estimate), ' אומדן הוצאות.', f.lowIsEarlier ? ` הנקודה הנמוכה ב-${fmtDate(f.lowDate)}.` : '', neg ? [' מסגרת המינוס (', M(f.limit), ') לא נספרת.'] : ''));
+  } else {
+    forecast = h('section', { class: 'fsec' },
+      h('div', { class: 'fin-missing' }, 'אין עדיין מספיק נתונים לחישוב מדויק.'),
+      h('p', { class: 'fin-note' }, f.status === 'nosalary' ? 'חסר מועד משכורת. אפשר להגדיר אותו בהתחייבויות.' : 'חסרה יתרה עדכנית. בלי יתרה אין תחזית, ולא ננחש מספרים.'),
+      h('div', { class: 'btn-row mt' }, f.status === 'nosalary' ? h('a', { class: 'btn small primary', href: '#/fin/commit' }, 'הגדרת משכורת') : h('button', { class: 'btn small primary', onclick: () => updateBalance() }, 'עדכון יתרה'), h('a', { class: 'btn small secondary', href: '#/fin/import' }, 'ייבוא עסקאות')));
+  }
+
+  const upcoming = f.status === 'ok' ? f.events.filter((e) => e.kind === 'known' && e.amount < 0 && e.date >= t).sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 5) : [];
+  const charges = upcoming.length ? h('section', { class: 'hsec' }, h('h2', { class: 'hsec-title' }, 'חיובים קרובים'),
+    h('div', { class: 'rows' }, upcoming.map((e) => h('div', { class: 'erow' },
+      h('div', { class: 'grow' }, h('div', { class: 'erow-t' }, e.label), h('div', { class: 'fin-meta2' }, fmtDate(e.date))),
+      h('div', { class: 'erow-v money' }, h('bdi', null, fmtMoney(Math.abs(e.amount))))))),
+    h('a', { class: 'link more-link', href: '#/fin/flow' }, 'כל העסקאות וההתחייבויות')) : null;
+
+  const layerRow = (L) => {
+    const pct = L.planned > 0 ? L.spent / L.planned : (L.spent > 0 ? 1 : 0);
+    const over = L.spent > L.planned && L.planned > 0;
+    return h('a', { class: 'lrow', href: '#/fin/budget' },
+      h('div', { class: 'between' }, h('span', { class: 'erow-t' }, L.name), h('span', { class: 'nw' }, h('b', null, M(L.spent)), h('span', { class: 'muted' }, ' מתוך '), h('span', { class: 'muted' }, M(L.planned)))),
+      h('div', { class: 'fin-meta2 pv' }, L.cats.length ? L.cats.slice(0, 4).join(', ') + (L.cats.length > 4 ? ' ועוד' : '') : L.desc, L.id === 'future' && L.spent === 0 && L.planned > 0 ? ' · טרם הופקד' : ''),
+      progress(pct, over ? 'red' : L.id === 'future' ? 'ink' : 'blue'));
+  };
+  const budget = h('section', { class: 'hsec' },
+    h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title' }, 'תקציב המחזור'), h('a', { class: 'link', href: '#/fin/budget' }, 'עריכה')),
+    h('div', { class: 'erow' }, h('span', { class: 'grow' }, 'יצאו עד היום'), h('span', { class: 'nw' }, h('b', { class: 'erow-v' }, M(bs.totalSpent)), h('span', { class: 'muted small' }, ' מתוך ', M(bs.totalPlanned)))),
+    layers.filter((L) => L.planned > 0 || L.spent > 0).map(layerRow),
+    bs.week.allowance ? h('div', { class: 'erow' }, h('span', { class: 'grow' }, h('span', { class: 'fin-meta2', style: { display: 'block', marginTop: 0 } }, 'גמישות השבוע'), h('b', null, bs.week.left >= 0 ? ['נותרו ', M(bs.week.left)] : ['חריגה של ', M(-bs.week.left)]), h('span', { class: 'muted small' }, ' מתוך ', M(bs.week.allowance))), h('span', { class: 'fin-meta2' }, `עד ${fmtDate(bs.week.end)}`)) : null);
+
+  const link = (href, t1, sub, extra) => h('a', { class: 'erow link-row', href }, h('div', { class: 'grow' }, h('div', { class: 'erow-t' }, t1), h('div', { class: 'fin-meta2' }, sub)), extra || null, icon('chevron', 16));
+  const savings = F.savingsBalance(state);
+  const links = h('section', { class: 'hsec' }, h('h2', { class: 'hsec-title' }, 'פירוט'),
+    h('div', { class: 'rows' },
+      link('#/fin/afford', 'בדיקת רכישה', 'מה יקרה אם אקנה?'),
+      link('#/fin/tx', 'עסקאות', 'חיפוש, סינון וסיווג', review ? h('span', { class: 'pill lime' }, `${review} לבדיקה`) : null),
+      link('#/fin/flow', 'תזרים והתחייבויות', `${state.commitments.filter((c) => c.status === 'open').length} התחייבויות פתוחות · ${state.recurring.filter((r) => r.active).length} חיובים קבועים`),
+      link('#/fin/dash', 'לוח הוצאות', 'לאן הלך הכסף: קטגוריות, מגמות, בתי עסק'),
+      link('#/settings/general', 'חיסכון', [`יתרה בפועל `, M(savings), Number(state.settings.emergencyFundTarget) ? [' · יעד ', M(state.settings.emergencyFundTarget)] : '']),
+      link('#/fin/import', 'ייבוא', (store.settings().imports || [])[0] ? `אחרון ${fmtDate(new Date((store.settings().imports || [])[0].at).toISOString().slice(0, 10))}` : 'קובץ מהבנק או מהאשראי')),
+    owed.length ? h('p', { class: 'fin-note' }, 'החזרים צפויים מהוצאות משותפות: ', h('span', { class: 'money' }, h('bdi', null, fmtMoney(owedSum, { decimals: true }))), ` (${owed.length}). לא נספרים ככסף עד שמתקבלים.`) : null);
+
+  if (wide) {
+    return h('div', { class: 'money-page wide' }, head,
+      h('div', { class: 'mtop' }, h('div', null, forecast), h('div', null, balance, charges)),
+      h('div', { class: 'mlower' }, budget, links));
+  }
+  return h('div', { class: 'money-page' }, head, balance, forecast, charges, budget, links);
 }
 
 // ---------- Balance update (with reconciliation of due items) ----------
@@ -55,7 +117,7 @@ export function updateBalance() {
         if (d.type === 'c') { const c = store.get('commitments', d.id); await store.put('commitments', { ...c, status: 'paid', paidAt: Date.now() }); }
         else await store.put('marks', { id: d.id, done: true });
       }
-      api.close(); toast('היתרה עודכנה');
+      api.close(); toast('היתרה עודכנה', { plant: 'success' });
     } }, err,
       h('p', { class: 'muted small', style: { marginTop: 0 } }, 'הקלד את היתרה שמופיעה עכשיו באפליקציית הבנק. תנועות שכבר ירדו כלולות בה.'),
       cur ? h('div', { class: 'small muted mb' }, `היתרה המשוערת כרגע: ${fmtMoney(cur.balance)}`) : null,
@@ -84,12 +146,12 @@ export function renderBudget() {
         h('span', null, `חודש קודם: ${fmtMoney(r.prevSpent)}`)));
   };
   return h('div', null,
-    topbar('תקציב', { back: '#/fin', sub: `${fmtDate(bs.cycle.start, { year: true })} – ${fmtDate(bs.cycle.end, { year: true })}`,
-      actions: [h('button', { class: 'btn small secondary', onclick: () => budgetEditor(bs.cycle.key) }, 'עריכת תקציב')] }),
+    [topbar('תקציב', { sub: `מחזור ${fmtDate(bs.cycle.start)} עד ${fmtDate(bs.cycle.end, { year: true })}`,
+      actions: [h('button', { class: 'btn small secondary', onclick: () => budgetEditor(bs.cycle.key) }, 'עריכת תקציב')] }), finTabs('budget')],
     h('div', { class: 'grid2 mb' },
       h('div', { class: 'card glass' }, h('h2', null, 'נותר החודש'), h('div', { class: `mid ${bs.totalLeft < 0 ? 'neg' : ''}` }, money(bs.totalLeft)), h('div', { class: 'tiny muted' }, `${fmtMoney(bs.totalSpent)} מתוך ${fmtMoney(bs.totalPlanned)}`)),
-      h('div', { class: 'card glass' }, h('h2', null, 'נותר השבוע'), h('div', { class: `mid ${bs.week.left < 0 ? 'neg' : ''}` }, money(bs.week.left)), h('div', { class: 'tiny muted' }, `${fmtDate(bs.week.start)}–${fmtDate(bs.week.end)} · מסגרת ${fmtMoney(bs.week.allowance)}`))),
-    bs.uncategorised ? h('a', { class: 'notice amber mb', href: '#/fin/tx?filter=uncat', style: { display: 'block', textDecoration: 'none' } }, `${fmtMoney(bs.uncategorised)} בהוצאות ללא קטגוריה — לחץ לסיווג`) : null,
+      h('div', { class: 'card glass' }, h('h2', null, 'נותר השבוע'), h('div', { class: `mid ${bs.week.left < 0 ? 'neg' : ''}` }, money(bs.week.left)), h('div', { class: 'tiny muted' }, `${fmtDate(bs.week.start)}-${fmtDate(bs.week.end)} · מסגרת ${fmtMoney(bs.week.allowance)}`))),
+    bs.uncategorised ? h('a', { class: 'notice amber mb', href: '#/fin/tx?filter=uncat', style: { display: 'block', textDecoration: 'none' } }, `${fmtMoney(bs.uncategorised)} בהוצאות ללא קטגוריה - לחץ לסיווג`) : null,
     !bs.rows.length ? empty('אין עדיין קטגוריות תקציב.', h('button', { class: 'btn', onclick: () => categorySheet(null) }, 'הוספת קטגוריה')) : null,
     groups.map(([g, label]) => {
       const rows = bs.rows.filter((r) => r.group === g);
@@ -152,7 +214,7 @@ export function budgetEditor(cycleKey) {
       body.replaceChildren(
         h('div', { class: 'between mb' },
           h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'מחזור קודם', onclick: () => { key = F.shiftCycleKey(key, -1); draw(); } }, icon('chevronBack', 18)),
-          h('div', { class: 'center' }, h('div', { class: 'title' }, `${fmtDate(cyc.start, { year: true })} – ${fmtDate(cyc.end, { year: true })}`), h('div', { class: 'tiny muted' }, saved ? 'תקציב שמור למחזור זה' : 'לפי ברירת המחדל')),
+          h('div', { class: 'center' }, h('div', { class: 'title' }, `${fmtDate(cyc.start, { year: true })} - ${fmtDate(cyc.end, { year: true })}`), h('div', { class: 'tiny muted' }, saved ? 'תקציב שמור למחזור זה' : 'לפי ברירת המחדל')),
           h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'מחזור הבא', onclick: () => { key = F.shiftCycleKey(key, 1); draw(); } }, icon('chevron', 18))),
         h('div', { class: 'card glass list', style: { padding: 0 } }, state.categories.filter((c) => !c.archived).map((c) => {
           const i = amountInput({ value: items[c.id] ?? 0, style: { maxWidth: '120px', textAlign: 'center' }, 'aria-label': c.name });
@@ -234,7 +296,7 @@ export function renderTx(params) {
     const acceptable = withSuggestion.filter((x) => x.sug);
     const out = [
       h('div', { class: 'card glass' },
-        h('div', { class: 'between wrap' }, h('div', null, h('div', { class: 'title' }, `${list.length} עסקאות ב־${arr.length} קבוצות`), h('div', { class: 'tiny muted' }, 'החלטה אחת לכל בית עסק. המערכת לומדת ומסווגת לבד בפעם הבאה.')),
+        h('div', { class: 'between wrap' }, h('div', null, h('div', { class: 'title' }, `${list.length} עסקאות ב-${arr.length} קבוצות`), h('div', { class: 'tiny muted' }, 'החלטה אחת לכל בית עסק. המערכת לומדת ומסווגת לבד בפעם הבאה.')),
           acceptable.length ? h('button', { class: 'btn small', onclick: async () => {
             const n = acceptable.reduce((a, x) => a + x.g.length, 0);
             if (!(await confirmDialog({ title: 'אישור כל ההצעות', text: `${acceptable.length} קבוצות (${n} עסקאות) יסווגו לפי ההצעה שמופיעה ליד כל אחת, וייווצרו כללים לעתיד. אפשר לבטל.`, confirm: 'אישור הכול' }))) return;
@@ -242,7 +304,7 @@ export function renderTx(params) {
             const before = acceptable.flatMap((x) => x.g);
             await store.putMany('transactions', all, { logText: `אושרו ${all.length} הצעות סיווג` });
             const res = await learn(all);
-            toast(`סווגו ${all.length}${res.autoClassified ? ` ועוד ${res.autoClassified}` : ''}`, { action: 'ביטול', ms: 8000, onAction: async () => { await res.undo(); await store.putMany('transactions', before); } });
+            toast(`סווגו ${all.length}${res.autoClassified ? ` ועוד ${res.autoClassified}` : ''}`, { privateText: 'התקציב הועבר למחזור הזה', action: 'ביטול', ms: 8000, onAction: async () => { await res.undo(); await store.putMany('transactions', before); } });
           } }, `אישור כל ההצעות (${acceptable.length})`) : null)),
     ];
     for (const { g, sug } of withSuggestion) {
@@ -313,7 +375,7 @@ export function renderTx(params) {
   const review = state.transactions.filter((x) => x.needsReview).length;
   if (P.view === 'review' && !review) P.view = 'all';
   append(wrap,
-    topbar('עסקאות', { back: '#/fin', actions: [h('button', { class: 'btn small', onclick: () => quickAdd() }, 'הוספה')] }),
+    topbar('עסקאות', { actions: [h('button', { class: 'btn small primary', onclick: () => quickAdd() }, 'הוספה')] }), finTabs('tx'),
     review ? h('div', { class: 'mb' }, seg([['all', 'הכול'], ['review', `לבדיקה (${review})`]], P.view === 'review' ? 'review' : 'all', (v) => { P.view = v; if (v === 'review') P.period = 'all'; periodSel.value = P.period; refreshTop(); draw(); })) : null,
     P.view === 'uncat' ? h('div', { class: 'notice amber mb' }, 'מוצגות הוצאות ללא קטגוריה. ', h('a', { href: '#/fin/tx', onclick: () => { P.view = 'all'; } }, 'הצג הכול')) : null,
     h('div', { 'data-review-opts': '' }),
@@ -344,23 +406,23 @@ export function renderFlow() {
     seg([['known', 'התחייבויות ידועות'], ['est', 'כולל אומדן צריכה']], flowPrefs.est ? 'est' : 'known', (v) => { flowPrefs.est = v === 'est'; rerender(); }),
     flowPrefs.est ? seg(Object.entries(F.SCENARIOS).map(([k, v]) => [k, v.label]), flowPrefs.scenario, (v) => { flowPrefs.scenario = v; rerender(); }) : null);
   function rerender() { location.hash = '#/fin/flow?r=' + Math.random().toString(36).slice(2, 6); }
-  if (fc.unknown) return h('div', null, topbar('תזרים', { back: '#/fin' }), empty('כדי לחשב תחזית צריך יתרת פתיחה מהבנק.', h('button', { class: 'btn', onclick: () => updateBalance() }, 'הזנת יתרה')));
+  if (fc.unknown) return h('div', null, topbar('תזרים'), finTabs('flow'), empty('כדי לחשב תחזית צריך יתרת פתיחה מהבנק.', h('button', { class: 'btn', onclick: () => updateBalance() }, 'הזנת יתרה')));
   const visibleEvents = fc.events.filter((e) => e.source !== 'estimate');
   const estTotal = fc.events.filter((e) => e.source === 'estimate').reduce((a, e) => a + e.amount, 0);
   const end = fc.series.at(-1);
-  return h('div', null, topbar('תזרים מזומנים', { back: '#/fin' }), controls,
+  return h('div', null, topbar('תזרים מזומנים', { sub: 'הזמן מתקדם משמאל לימין' }), finTabs('flow'), controls,
     h('section', { class: 'card glass' },
       h('div', { class: 'grid2' },
         h('div', null, h('h2', null, 'יתרה משוערת היום'), h('div', { class: `mid ${fc.start.balance < 0 ? 'neg' : ''}` }, money(fc.start.balance))),
-        h('div', null, h('h2', null, `צפי ל־${fmtDate(end.date)}`), h('div', { class: `mid ${end.balance < 0 ? 'neg' : ''}` }, money(end.balance)))),
-      h('div', { class: 'mt' }, balanceChart([{ date: fc.series[0].date, balance: fc.start.balance }, ...fc.series], fc.limit)),
-      h('div', { class: 'between tiny muted' }, h('span', null, fmtDate(fc.series[0].date)), h('span', null, '— קו מקווקו: אפס' + (fc.limit ? ' · אדום: מסגרת המינוס' : '')), h('span', null, fmtDate(end.date))),
+        h('div', null, h('h2', null, `צפי ל-${fmtDate(end.date)}`), h('div', { class: `mid ${end.balance < 0 ? 'neg' : ''}` }, money(end.balance)))),
+      h('div', { class: 'mt' }, forecastChart(fc.series, { limit: fc.limit, marks: visibleEvents.filter((e) => Math.abs(e.amount) >= 300).slice(0, 8).map((e) => ({ date: e.date, label: `${e.label} ${fmtMoney(e.amount)}` })), aria: 'תחזית יתרה לפי יום' })),
+      h('div', { class: 'chart-cap' }, h('span', null, `משמאל לימין: ${fmtDate(fc.series[0].date)} עד ${fmtDate(end.date)}`), fc.limit ? h('span', null, 'קו אדום מקווקו: מסגרת המינוס') : null),
       h('div', { class: 'stack mt' },
         h('div', { class: 'between small' }, h('span', { class: 'muted' }, 'הנקודה הנמוכה'), h('span', null, money(fc.min.balance), ` · ${fmtDate(fc.min.date)}`)),
         fc.beforeSalary ? h('div', { class: 'between small' }, h('span', { class: 'muted' }, 'יתרה ערב המשכורת'), money(fc.beforeSalary.endBalance)) : null,
-        h('div', { class: 'between small' }, h('span', { class: 'muted' }, 'יציאה מהמינוס'), h('span', null, fc.exitOverdraft === 'none' ? 'לא במינוס בטווח' : fc.exitOverdraft ? `צפויה ב־${fmtDate(fc.exitOverdraft, { year: true })}` : 'לא בטווח התחזית')),
+        h('div', { class: 'between small' }, h('span', { class: 'muted' }, 'יציאה מהמינוס'), h('span', null, fc.exitOverdraft === 'none' ? 'לא במינוס בטווח' : fc.exitOverdraft ? `צפויה ב-${fmtDate(fc.exitOverdraft, { year: true })}` : 'לא בטווח התחזית')),
         flowPrefs.est ? h('div', { class: 'between small' }, h('span', { class: 'muted' }, 'אומדן צריכה בטווח'), money(estTotal)) : null),
-      fc.overLimit ? h('div', { class: 'notice red mt small' }, `אזהרה: היתרה צפויה לחרוג ממסגרת המינוס (${fmtMoney(fc.limit)}) ב־${fmtDate(fc.overLimit.date)}.`) : null,
+      fc.overLimit ? h('div', { class: 'notice red mt small' }, `אזהרה: היתרה צפויה לחרוג ממסגרת המינוס (${fmtMoney(fc.limit)}) ב-${fmtDate(fc.overLimit.date)}.`) : null,
       h('p', { class: 'tiny muted', style: { marginBottom: 0 } }, flowPrefs.est ? 'אומדן הצריכה מניח שיתרת התקציב תוצא באופן אחיד עד סוף כל מחזור, וכאילו יורדת מהחשבון ביום ההוצאה (גם באשראי). זו תחזית, לא עובדה.' : 'מבוסס רק על חיובים, התחייבויות והכנסות שהוזנו. לא כולל הוצאות יומיומיות עתידיות.')),
     h('div', { class: 'section-title' }, 'תנועות צפויות'),
     visibleEvents.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, visibleEvents.slice(0, 120).map((e) => h('div', { class: 'row' },
@@ -375,17 +437,17 @@ export function renderCommit() {
   const open = state.commitments.filter((c) => c.status === 'open').sort((a, b) => ((a.dueDate || '0') < (b.dueDate || '0') ? -1 : 1));
   const closed = state.commitments.filter((c) => c.status !== 'open').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 15);
   const rec = state.recurring.slice().sort((a, b) => (a.kind === b.kind ? (a.day || 0) - (b.day || 0) : a.kind === 'income' ? -1 : 1));
-  return h('div', null, topbar('התחייבויות', { back: '#/fin' }),
-    h('div', { class: 'section-title between' }, h('span', null, 'התחייבויות חד־פעמיות פתוחות'), h('button', { class: 'btn small secondary', onclick: () => commitmentSheet(null) }, 'הוספה')),
+  return h('div', null, topbar('התחייבויות וחיובים קבועים'), finTabs('commit'),
+    h('div', { class: 'section-title between' }, h('span', null, 'התחייבויות חד-פעמיות פתוחות'), h('button', { class: 'btn small secondary', onclick: () => commitmentSheet(null) }, 'הוספה')),
     open.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, open.map((c) => h('div', { class: 'row' },
       h('button', { class: 'grow', style: { background: 'none', border: 0, textAlign: 'right', padding: 0, cursor: 'pointer' }, onclick: () => commitmentSheet(c) },
         h('div', { class: 'title' }, c.name), h('div', { class: 'meta' }, c.dueDate ? (c.dueDate < t ? `באיחור · ${fmtDate(c.dueDate)}` : fmtDate(c.dueDate, { year: true })) : 'ללא תאריך', ` · ${methodName(state, c.methodId)}`)),
       h('span', { class: `money ${c.kind === 'income' ? 'pos' : ''}` }, fmtMoney(c.kind === 'income' ? c.amount : -c.amount)),
-      h('button', { class: 'btn small secondary', onclick: async () => { await store.put('commitments', { ...c, status: 'paid', paidAt: Date.now() }, { logText: `סומן כשולם: ${c.name}` }); toast('סומן כשולם — לא ייספר שוב בתחזית', { action: 'ביטול', onAction: () => store.put('commitments', { ...c, status: 'open' }) }); } }, 'שולם')))) : empty('אין התחייבויות פתוחות.'),
+      h('button', { class: 'btn small secondary', onclick: async () => { await store.put('commitments', { ...c, status: 'paid', paidAt: Date.now() }, { logText: `סומן כשולם: ${c.name}` }); toast('סומן כשולם - לא ייספר שוב בתחזית', { action: 'ביטול', onAction: () => store.put('commitments', { ...c, status: 'open' }) }); } }, 'שולם')))) : empty('אין התחייבויות פתוחות.'),
     h('div', { class: 'section-title between' }, h('span', null, 'הכנסות וחיובים קבועים'), h('button', { class: 'btn small secondary', onclick: () => recurringSheet(null) }, 'הוספה')),
     rec.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, rec.map((r) => h('button', { class: 'row', onclick: () => recurringSheet(r) },
       h('div', { class: 'grow' }, h('div', { class: 'title' }, r.name, !r.active ? h('span', { class: 'pill', style: { marginInlineStart: '6px' } }, 'מושהה') : null),
-        h('div', { class: 'meta' }, `${r.everyMonths > 1 ? `כל ${r.everyMonths} חודשים` : 'כל חודש'} ב־${r.day} · ${methodName(state, r.methodId)}${r.endDate ? ` · עד ${fmtDate(r.endDate, { year: true })}` : ''}${r.estimated ? ' · סכום משוער' : ''}`)),
+        h('div', { class: 'meta' }, `${r.everyMonths > 1 ? `כל ${r.everyMonths} חודשים` : 'כל חודש'} ב-${r.day} · ${methodName(state, r.methodId)}${r.endDate ? ` · עד ${fmtDate(r.endDate, { year: true })}` : ''}${r.estimated ? ' · סכום משוער' : ''}`)),
       h('span', { class: `money ${r.kind === 'income' ? 'pos' : ''}` }, fmtMoney(r.kind === 'income' ? r.amount : -r.amount, { sign: r.kind === 'income' }))))) : empty('אין חיובים קבועים.'),
     h('p', { class: 'tiny muted mt' }, 'חיובים קבועים מאמצעי תשלום של עו״ש או דביט נכנסים לתחזית היתרה. חיובים בכרטיס אשראי נכנסים לתקציב, והחיוב החודשי של הכרטיס נרשם כהתחייבות או כעסקת "חיוב כרטיס אשראי".'),
     closed.length ? [h('div', { class: 'section-title' }, 'שולמו לאחרונה'), h('div', { class: 'card glass list', style: { padding: 0 } }, closed.map((c) => h('button', { class: 'row', onclick: () => commitmentSheet(c) }, h('div', { class: 'grow muted' }, c.name), h('span', { class: 'money muted' }, fmtMoney(c.amount)))))] : null);
@@ -439,7 +501,7 @@ export function recurringSheet(r0) {
       h('div', { class: 'field' }, seg([['expense', 'חיוב'], ['income', 'הכנסה']], kind, (v) => { kind = v; })),
       field('שם', name), field('סכום', amount),
       h('div', { class: 'grid2' }, field('יום בחודש', day), field('תדירות', every)),
-      h('div', { class: 'grid2' }, field('החל מ־', start), field('עד (אופציונלי)', end)),
+      h('div', { class: 'grid2' }, field('החל מ-', start), field('עד (אופציונלי)', end)),
       field('אמצעי תשלום / חשבון', method), field('קטגוריה', cat),
       checkbox('פעיל', active, (v) => { active = v; }),
       checkbox('הסכום משוער (חשבון משתנה)', estimated, (v) => { estimated = v; }),
@@ -452,33 +514,112 @@ export function recurringSheet(r0) {
 // ---------- Can I afford it? ----------
 export function renderAfford() {
   const state = S(); const t = today();
-  const amount = amountInput({ class: 'input amount', placeholder: '0', 'aria-label': 'סכום' });
-  const cat = select(catOptions(state, { includeNone: false }), state.categories.find((c) => c.group === 'variable')?.id);
-  const date = input({ type: 'date', value: t });
-  const method = select(methodOptions(state), state.settings.favorites?.methodId || state.methods[0]?.id);
-  const inst = input({ type: 'number', inputmode: 'numeric', min: 1, value: 1 });
-  const result = h('div');
-  const run = () => {
-    const a = num(amount.value);
-    if (!a || a <= 0) { result.replaceChildren(); return; }
-    const r = F.affordCheck(S(), t, { amount: a, categoryId: cat.value, date: date.value || t, methodId: method.value, installments: +inst.value || 1 });
-    const tone = r.tone === 'ok' ? 'green' : r.tone === 'danger' ? 'red' : 'amber';
-    const line = (label, v, warn) => h('div', { class: 'between small', style: { padding: '6px 0' } }, h('span', { class: 'muted' }, label), h('span', { class: warn ? 'neg' : '' }, v));
-    result.replaceChildren(h('section', { class: 'card glass' },
-      h('div', { class: `notice ${tone}`, style: { fontWeight: 700 } }, r.verdict),
-      h('div', { class: 'mt' },
-        r.catLeftAfter != null ? line(`יתרת הקטגוריה אחרי · ${r.category?.name || ''}`, money(r.catLeftAfter), r.catLeftAfter < 0) : null,
-        line('יתרת התקציב השבועי אחרי', money(r.weekLeftAfter), r.weekLeftAfter < 0),
-        line('יתרת התקציב החודשי אחרי', money(r.monthLeftAfter), r.monthLeftAfter < 0),
-        r.bank ? line(`הנקודה הנמוכה בעו״ש עד המשכורת`, h('span', null, money(r.bank.lowestBefore), ' ← ', money(r.bank.lowestAfter)), r.bank.lowestAfter < 0) : line('השפעה על העו״ש', 'אין יתרת פתיחה — לא ניתן לחשב'),
-        r.bank ? line('מסגרת המינוס', r.bank.overLimitAfter ? 'צפויה חריגה' : `בתוך המסגרת (${fmtMoney(r.bank.limit)})`, r.bank.overLimitAfter) : null,
-        line('עודף חודשי מתוכנן', h('span', null, money(r.surplusBefore), ' ← ', money(r.surplusAfter)), r.surplusAfter < 0)),
-      r.bank?.creditTimingUnknown ? h('p', { class: 'tiny muted' }, 'יום החיוב של כרטיס האשראי לא הוגדר, ולכן הרכישה הונחה כיורדת מהעו״ש כבר במועד הרכישה (הנחה שמרנית). אפשר להגדיר אותו בהגדרות.') : null,
-      h('p', { class: 'tiny muted' }, 'התחזית כוללת אומדן צריכה לפי התקציב. ההחלטה שלך.'),
-      h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: () => quickAdd(null, { amount: a, categoryId: cat.value, methodId: method.value, date: date.value || t, installments: +inst.value || 1 }) }, 'לרשום את הרכישה'))));
+  const wide = matchMedia('(min-width: 960px)').matches;
+  const st = { amount: null, cat: null, method: null, when: 'today', date: t, inst: 1, note: '' };
+  const variable = state.categories.filter((c) => !c.archived && c.group !== 'fixed');
+  const bsNow = F.budgetSummary(state, t);
+  const top = variable.slice().sort((a, b) => (bsNow.rows.find((r) => r.id === b.id)?.spent || 0) - (bsNow.rows.find((r) => r.id === a.id)?.spent || 0)).slice(0, 3);
+  st.cat = top.find((c) => !c.essential)?.id || top[0]?.id || state.categories[0]?.id || null;
+  const credit = state.methods.find((m) => m.type === 'credit'), debit = state.methods.find((m) => m.type === 'debit' || m.type === 'bank');
+  st.method = state.settings.favorites?.methodId || credit?.id || state.methods[0]?.id;
+
+  // Pill groups (v3): one choice, selected = filled blue. Same state as before.
+  const pills = (opts, cur, onPick, label) => {
+    const box = h('div', { class: 'pills', role: 'radiogroup', 'aria-label': label });
+    const draw = (v) => box.replaceChildren(...opts.map(([val, text]) => h('button', { type: 'button', class: 'pill-btn', role: 'radio', 'aria-checked': String(v === val), onclick: () => { draw(val); onPick(val); } }, text)));
+    draw(cur); box.redraw = draw; return box;
   };
-  for (const el of [amount, cat, date, method, inst]) { el.addEventListener('input', run); el.addEventListener('change', run); }
-  return h('div', null, topbar('האם אני יכול להרשות לעצמי?', { back: '#/fin' }),
-    h('section', { class: 'card glass' }, h('div', { class: 'field' }, amount), field('קטגוריה', cat), h('div', { class: 'grid2' }, field('מתי', date), field('אמצעי תשלום', method)), field('מספר תשלומים (באשראי)', inst)),
-    result);
+
+  const amount = h('input', { class: 'amount-big', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', 'aria-label': 'סכום הרכישה בשקלים' });
+  const note = input({ placeholder: 'תיאור (לא חובה)', 'aria-label': 'תיאור', class: 'input quiet-input' });
+  const otherCat = select([['', 'אחר…'], ...catOptions(state, { includeNone: false }).filter(([id]) => !top.some((c) => c.id === id))], '', { class: 'pill-select', 'aria-label': 'קטגוריה אחרת' });
+  const catPills = pills(top.map((c) => [c.id, c.name]), st.cat, (v) => { st.cat = v; otherCat.value = ''; otherCat.classList.remove('on'); run(); }, 'קטגוריה');
+  otherCat.addEventListener('change', () => { if (otherCat.value) { st.cat = otherCat.value; catPills.redraw(null); otherCat.classList.add('on'); run(); } });
+  const methodOpts = state.methods.filter((m) => !m.archived).map((m) => [m.id, m.name]);
+  if (!methodOpts.some(([id]) => id === st.method)) st.method = methodOpts[0]?.[0];
+  const methodCtl = methodOpts.length >= 1
+    ? pills(methodOpts, st.method, (v) => { st.method = v; instWrap.style.display = F.methodType(S(), v) === 'credit' ? '' : 'none'; run(); }, 'אמצעי תשלום')
+    : select(methodOptions(state), st.method);
+  if (methodCtl.tagName === 'SELECT') methodCtl.addEventListener('change', () => { st.method = methodCtl.value; run(); });
+  const dateIn = input({ type: 'date', value: t, style: { display: 'none', marginTop: '10px', maxWidth: '220px' } });
+  const whenCtl = pills([['today', 'היום'], ['other', 'תאריך אחר']], 'today', (v) => { st.when = v; dateIn.style.display = v === 'other' ? '' : 'none'; st.date = v === 'other' ? (dateIn.value || t) : t; run(); }, 'מתי');
+  dateIn.addEventListener('change', () => { st.date = dateIn.value || t; run(); });
+  const instVal = h('span', { class: 'num inst-v' }, '1');
+  const step = (d) => { st.inst = Math.max(1, Math.min(36, st.inst + d)); instVal.textContent = String(st.inst); run(); };
+  const instWrap = h('div', { class: 'erow', style: { display: F.methodType(state, st.method) === 'credit' ? '' : 'none' } }, h('span', { class: 'grow' }, 'תשלומים'),
+    h('span', { class: 'flex' }, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'פחות תשלומים', onclick: () => step(-1) }, '-'), instVal, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'יותר תשלומים', onclick: () => step(1) }, '+')));
+
+  const result = h('section', { class: 'afford-result', 'aria-live': 'polite' });
+  // The figure is created once and kept, so typing does not restart its entry.
+  let fig = null;
+  const M = (v) => h('span', { class: 'money' }, h('bdi', null, fmtMoney(v)));
+  const cmp = (label, before, after, noteText, bad) => h('div', { class: 'cmp' },
+    h('span', { class: 'cmp-l' }, label),
+    h('span', { class: 'cmp-v' }, before === '' ? null : [h('span', { class: 'b' }, before), h('span', { class: 'arr', 'aria-label': 'אחרי הרכישה' }, ' → ')], h('b', { class: bad ? 'neg' : 'a' }, after)),
+    noteText ? h('span', { class: 'cmp-n' }, noteText) : null);
+  function run() {
+    const a = num(amount.value);
+    if (!a || a <= 0) { result.replaceChildren(h('p', { class: 'fin-note' }, 'הקלד סכום כדי לראות את ההשפעה על התזרים, על התקציב ועל המחזור הבא.')); return; }
+    const state2 = S();
+    const r = F.affordCheck(state2, t, { amount: a, categoryId: st.cat, date: st.date, methodId: st.method, installments: st.inst });
+    const tone = r.tone === 'ok' ? 'ok' : r.tone === 'danger' ? 'danger' : r.tone === 'warn' ? 'warn' : 'info';
+    const rows = [];
+    const focus = (el, on) => { if (on) el.classList.add('focus'); return el; };
+    if (r.freeBefore != null) rows.push(focus(cmp(`פנוי עד המשכורת${r.salary ? ` (${fmtDate(r.salary.date)})` : ''}`, M(r.freeBefore), M(r.freeAfter), r.freeBefore === r.freeAfter && r.hitsNextCycle ? 'החיוב יורד אחרי המשכורת' : null, r.freeAfter < 0 && r.freeBefore >= 0), !(r.hitsNextCycle && r.nextAfter)));
+    if (r.nextBefore && r.nextAfter && r.hitsNextCycle) rows.push(focus(cmp(`פנוי במחזור הבא (${fmtDate(r.nextBefore.from)} עד ${fmtDate(r.nextBefore.to)})`, M(r.nextBefore.free), M(r.nextAfter.free), 'לפי המשכורת, החיובים הקבועים והאומדן, כולל חיוב הכרטיס', r.nextAfter.free < 0), true));
+    if (r.category) rows.push(cmp(['נותר בתקציב ', h('span', { class: 'pv' }, r.category.name)], M(r.catLeftBefore), M(r.catLeftAfter), r.catLeftAfter < 0 ? 'חריגה מהתכנון' : null, r.catLeftAfter < 0));
+    if (r.charges.length > 1) {
+      const later = r.charges.filter((c) => !r.nextBefore || c.date > r.nextBefore.to);
+      if (later.length) rows.push(cmp('גם במחזורים שאחריו', '', [M(later[0].amount), later.length > 1 ? ` בכל חודש, ${later.length} חיובים עד ${fmtDate(later[later.length - 1].date)}` : ` ב-${fmtDate(later[0].date)}`], 'כל תשלום יורד במחזור שלו. התחזית של המחזורים האלה תלויה בהכנסות ובחיובים שעוד לא ידועים.'));
+    }
+    if (r.charges.length) rows.push(cmp(r.charges.length > 1 ? `${r.charges.length} חיובים` : 'מתי יורד מהחשבון', '', r.charges.length > 1 ? [M(r.charges[0].amount), ` × ${r.charges.length}, החל מ-${fmtDate(r.charges[0].date)}`] : fmtDate(r.charges[0].date), r.methodType === 'credit' && r.bank?.creditTimingUnknown ? 'יום החיוב של הכרטיס לא הוגדר, ולכן הונח שהרכישה יורדת מיד.' : null));
+    // The verdict shows the engine's own conclusion; the big number is what is left until salary after the purchase.
+    if (!fig) fig = plant('purchase', { motion: 'enter' });
+    // Lead with the cycle the charge actually lands in (a card purchase can hit the next cycle).
+    const next = r.hitsNextCycle && r.nextAfter;
+    const big = next ? r.nextAfter.free : r.freeAfter != null ? r.freeAfter : null;
+    const cycleTag = next ? `משפיע על המחזור הבא · ${fmtDate(r.nextBefore.from)} עד ${fmtDate(r.nextBefore.to)}` : r.salary ? `משפיע על המחזור הנוכחי · עד ${fmtDate(r.salary.date)}` : null;
+    const bigLabel = next ? 'במחזור הבא יישארו, אחרי הרכישה' : 'אחרי הרכישה יישארו עד המשכורת';
+    result.replaceChildren(
+      h('div', { class: `verdict3 ${tone}` },
+        h('div', { class: 'v-text' },
+          cycleTag ? h('div', { class: 'cycle-tag' }, cycleTag) : null,
+          h('div', { class: 'v-title pv' }, r.title),
+          big != null ? [h('div', { class: 'v-sub' }, bigLabel), h('div', { class: 'v-amt money' }, h('bdi', null, fmtMoney(big)))] : null,
+          r.detail ? h('p', { class: 'v-detail' }, r.detail) : null),
+        h('div', { class: 'v-fig' }, fig)),
+      rows.length ? h('div', { class: 'rows cmp-rows' }, rows) : null,
+      r.rebalance ? h('div', { class: 'erow rebalance' },
+        h('span', { class: 'grow small' }, 'אפשר להעביר ', M(r.rebalance.amount), ' מ"', h('span', { class: 'pv' }, r.rebalance.fromName), '" (נותרו ', M(r.rebalance.fromLeft), '). החיוני לא נפגע.'),
+        h('button', { class: 'btn small outline', type: 'button', onclick: () => transferBudget(r.rebalance, st.cat, run) }, 'העברת תקציב')) : null,
+      h('p', { class: 'fin-meta2' }, 'התחזית כוללת אומדן הוצאות לפי התקציב. ההחלטה שלך.'),
+      h('button', { class: 'btn-ink', type: 'button', onclick: () => quickAdd(null, { amount: a, categoryId: st.cat, methodId: st.method, date: st.date, installments: st.inst, merchant: note.value.trim() || undefined }) }, 'רישום הרכישה'),
+      h('a', { class: 'link not-now', href: '#/fin' }, 'לא עכשיו'));
+  }
+  amount.addEventListener('input', run);
+  run();
+  const lab = (text) => h('div', { class: 'fin-label' }, text);
+  const form = h('section', { class: 'afford-form' },
+    lab('סכום הרכישה'),
+    h('label', { class: 'amount-line' }, amount, h('span', { class: 'cur', 'aria-hidden': 'true' }, '₪')),
+    note,
+    lab('אמצעי תשלום'), methodCtl, instWrap,
+    lab('מתי'), whenCtl, dateIn,
+    lab('קטגוריה'), h('div', { class: 'pills-row' }, catPills, otherCat));
+  const head = h('header', { class: 'page-head' }, h('h1', null, 'בדיקת רכישה'), h('div', { class: 'fin-meta2' }, 'בדיקה בלבד. שום דבר לא נרשם עד שתאשר.'));
+  setTimeout(() => { if (!matchMedia('(pointer: coarse)').matches) amount.focus(); }, 50);
+  if (wide) return h('div', { class: 'afford-page wide' }, head, h('div', { class: 'mtop' }, form, result));
+  return h('div', { class: 'afford-page' }, head, form, result);
+}
+
+// Move budget between categories for the current cycle only, after the user taps; with undo.
+async function transferBudget(rb, toId, after) {
+  const state = S();
+  const { items, rollover } = F.budgetFor(state, rb.cycleKey);
+  const prev = { items: { ...items }, rollover: { ...rollover } };
+  items[rb.fromId] = Math.max(0, (Number(items[rb.fromId]) || 0) - rb.amount);
+  items[toId] = (Number(items[toId]) || 0) + rb.amount;
+  await store.put('budgets', { id: rb.cycleKey, items, rollover }, { logText: `הועברו ${fmtMoney(rb.amount)} בתקציב המחזור מ"${rb.fromName}"` });
+  toast(`הועברו ${fmtMoney(rb.amount)} מ"${rb.fromName}" למחזור הזה`, { action: 'ביטול', ms: 8000, onAction: async () => { await store.put('budgets', { id: rb.cycleKey, ...prev }, { logText: 'בוטלה העברת תקציב' }); after(); } });
+  after();
 }

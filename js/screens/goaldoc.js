@@ -1,4 +1,4 @@
-// "מסמך המטרות" — drafts, quick thoughts, bundling for an external AI chat, and importing the result back.
+// "מסמך המטרות" - drafts, quick thoughts, bundling for an external AI chat, and importing the result back.
 import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
 import { isValidISO } from '../core/dates.js';
@@ -28,7 +28,7 @@ export function renderGoalDoc(params) {
     quick.value = ''; toast('המחשבה נשמרה');
   };
   return h('div', null,
-    topbar('מסמך המטרות', { sub: 'טיוטות ומחשבות → איגוד → מסמך אחד', actions: [h('button', { class: 'btn small', onclick: () => newDraft() }, 'טיוטה חדשה')] }),
+    topbar('מסמך המטרות', { sub: 'טיוטות ומחשבות → איגוד → מסמך אחד', actions: [h('button', { class: 'btn small primary', onclick: () => newDraft() }, 'טיוטה חדשה')] }),
     goalsTabs('doc'),
     h('section', { class: 'card glass' },
       h('h2', null, 'מחשבה מהירה'), quick,
@@ -57,9 +57,21 @@ async function newDraft() {
   location.hash = `#/goals/doc/edit?id=${d.id}`;
 }
 
-function thoughtSheet(t) {
-  openSheet('מחשבה', (api) => {
-    const ta = h('textarea', { class: 'input', rows: 6, style: { fontSize: '17px' } }, t.body);
+export function thoughtSheet(t0) {
+  // Called with no thought (from "+"), it records a new one; empty text saves nothing.
+  const isNew = !t0;
+  const t = t0 || { id: uid('th'), type: 'thought', body: '', status: 'draft' };
+  openSheet(isNew ? 'מחשבה חדשה' : 'מחשבה', (api) => {
+    const ta = h('textarea', { class: 'input', rows: 6, style: { fontSize: '17px' }, autofocus: isNew }, t.body);
+    if (isNew) {
+      return h('div', null, h('div', { class: 'field' }, ta),
+        h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: async () => {
+          const body = ta.value.trim();
+          if (!body) { api.close(); return; }
+          await store.put('docs', { ...t, body });
+          api.close(); toast('המחשבה נשמרה', { plant: 'success', action: 'ביטול', onAction: () => store.trash('docs', t.id) });
+        } }, 'שמירה')));
+    }
     return h('div', null, h('div', { class: 'field' }, ta),
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn', onclick: async () => { await store.put('docs', { ...t, body: ta.value.trim() }); api.close(); } }, 'שמירה'),
@@ -85,7 +97,7 @@ export function renderDocEditor(params) {
   const status = h('span', { class: 'tiny muted' }, `נשמר ${relTime(d.updatedAt)}`);
   const title = input({ value: d.title || '', placeholder: 'כותרת', style: { fontSize: '22px', fontWeight: '700', border: 0, background: 'transparent', padding: '6px 0' }, 'aria-label': 'כותרת' });
   const topic = input({ value: d.topic || '', placeholder: 'נושא (כספים, קריירה, חו״ל, בריאות…)', style: { minHeight: '40px' } });
-  const body = h('textarea', { class: 'input', placeholder: 'לכתוב חופשי. אפשר רשימות, שאלות, חצאי משפטים — הכול נשמר.', style: { minHeight: '55vh', fontSize: '17px', lineHeight: '1.75', border: 0, background: 'transparent', padding: '6px 0', resize: 'none' } }, d.body || '');
+  const body = h('textarea', { class: 'input', placeholder: 'לכתוב חופשי. אפשר רשימות, שאלות, חצאי משפטים - הכול נשמר.', style: { minHeight: '55vh', fontSize: '17px', lineHeight: '1.75', border: 0, background: 'transparent', padding: '6px 0', resize: 'none' } }, d.body || '');
   const counter = h('span', { class: 'tiny muted' }, `${words(d.body)} מילים`);
   const autoGrow = () => { body.style.height = 'auto'; body.style.height = Math.max(body.scrollHeight, window.innerHeight * 0.55) + 'px'; };
   const save = async ({ version = false } = {}) => {
@@ -156,8 +168,8 @@ export const AI_PROMPT = `אני עובד על מסמך מטרות אישי לש
 מה אני מבקש:
 1. עזור לי לגבש מהן מסמך מטרות אחד, ברור ובוגר, בעברית. שאל אותי שאלות הבהרה אם משהו לא ברור או סותר, לפני שאתה מסכם.
 2. כשאני מאשר את הנוסח הסופי, החזר תשובה אחת בת שני חלקים:
-   חלק א׳ — "המסמך המאוחד": הטקסט הסופי, בכותרות ובפסקאות.
-   חלק ב׳ — בלוק קוד JSON אחד בלבד, במבנה הבא בדיוק, כדי שהאפליקציה תוכל לטעון ממנו את המטרות:
+   חלק א׳ - "המסמך המאוחד": הטקסט הסופי, בכותרות ובפסקאות.
+   חלק ב׳ - בלוק קוד JSON אחד בלבד, במבנה הבא בדיוק, כדי שהאפליקציה תוכל לטעון ממנו את המטרות:
 
 \`\`\`json
 {
@@ -187,7 +199,7 @@ export const AI_PROMPT = `אני עובד על מסמך מטרות אישי לש
 כללים ל-JSON:
 - metricSource אחד מ: "none" (לא מדיד במספר), "manual" (מספר שאעדכן ידנית), "emergency_fund" (יתרת חיסכון), "net_salary", "gross_salary", "overdraft" (יציאה מהמינוס; baseline = היתרה השלילית בתחילת הדרך).
 - תאריכים בפורמט YYYY-MM-DD, או null אם אין תאריך.
-- אל תמציא מספרים, סכומים או תאריכים שלא הופיעו בטקסט או שלא אישרתי. אם משהו לא ידוע — null.
+- אל תמציא מספרים, סכומים או תאריכים שלא הופיעו בטקסט או שלא אישרתי. אם משהו לא ידוע - null.
 - priority מתחיל ב-1 (החשוב ביותר).
 
 הטקסטים שלי:`;
@@ -206,13 +218,13 @@ function bundleSheet() {
       const parts = [];
       if (opt.prompt) parts.push(AI_PROMPT, '');
       if (opt.master && master?.body) parts.push('=== המסמך המאוחד הקודם ===', master.body.trim(), '');
-      for (const d of drafts) if (sel.has(d.id)) parts.push(`=== טיוטה: ${d.title || 'ללא כותרת'}${d.topic ? ` (${d.topic})` : ''} — ${fmtInstant(d.updatedAt)} ===`, d.body.trim(), '');
+      for (const d of drafts) if (sel.has(d.id)) parts.push(`=== טיוטה: ${d.title || 'ללא כותרת'}${d.topic ? ` (${d.topic})` : ''} - ${fmtInstant(d.updatedAt)} ===`, d.body.trim(), '');
       const th = thoughts.filter((t) => sel.has(t.id));
       if (th.length) { parts.push('=== מחשבות קצרות ==='); for (const t of th) parts.push(`- ${t.body.trim().replace(/\n+/g, ' ')}`); parts.push(''); }
       if (opt.goals && st.goals.length) {
         parts.push('=== המטרות שמוגדרות כרגע במערכת ===');
         for (const g of st.goals.filter((x) => x.status !== 'archived').sort((a, b) => (a.priority || 99) - (b.priority || 99))) {
-          parts.push(`${g.priority || '-'}. ${g.name}${g.why ? ' — ' + g.why : ''}`);
+          parts.push(`${g.priority || '-'}. ${g.name}${g.why ? ' - ' + g.why : ''}`);
           for (const m of g.milestones || []) parts.push(`   • ${m.title}${m.date ? ' (' + m.date + ')' : ''}${m.done ? ' ✓' : ''}`);
         }
         parts.push('');
@@ -243,7 +255,7 @@ function bundleSheet() {
         master ? checkbox('המסמך המאוחד הקודם', opt.master, (v) => { opt.master = v; build(); }) : null,
         checkbox('המטרות ואבני הדרך שמוגדרות כרגע במערכת', opt.goals, (v) => { opt.goals = v; build(); }),
         checkbox('תמונת מצב כלכלית (הכנסה, תקציב, יתרה, שכר)', opt.money, (v) => { opt.money = v; build(); })),
-      h('div', { class: 'notice amber small mt' }, 'הטקסט יוצא מהאפליקציה רק כשאתה מעתיק אותו. מה שתדביק ב-ChatGPT נשמר אצלם לפי ההגדרות של החשבון שלך — כלול רק מה שנוח לך לשתף.'),
+      h('div', { class: 'notice amber small mt' }, 'הטקסט יוצא מהאפליקציה רק כשאתה מעתיק אותו. מה שתדביק ב-ChatGPT נשמר אצלם לפי ההגדרות של החשבון שלך - כלול רק מה שנוח לך לשתף.'),
       h('div', { class: 'field mt' }, out), count,
       h('div', { class: 'btn-row mt' },
         h('button', { class: 'btn', onclick: () => copyText(out.value) }, 'העתקת הכול'),

@@ -1,157 +1,243 @@
+// Home: "מה קורה היום?" - Botanical Editorial v3 (stage 1 of the v3 brief).
+// One open financial area with the home plant, one dominant action (purchase check), two quiet
+// actions, then what is on the agenda. Every number comes from the existing engine (F.*);
+// nothing here computes money on its own. Sections below the fold follow settings.homeWidgets.
 import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
-import { diffDays, addDays } from '../core/dates.js';
-import { h, money, progress, fmtMoney, fmtDate, fmtInstant, icon } from '../ui.js';
+import { diffDays, addDays, isoOfInstant } from '../core/dates.js';
+import { h, icon, fmtMoney, fmtDate, barsChart, plant, isPrivate } from '../ui.js';
 import { S, today } from './common.js';
-import { syncBadge } from '../app.js';
 import { updateBalance } from './finance.js';
+import { quickAdd } from './quickadd.js';
 import { HOME_WIDGETS } from '../core/model.js';
-import { upcomingItems, taskRow } from './tasks.js';
+import { upcomingItems, taskRow, allItems } from './tasks.js';
 import { visibleInsights } from '../core/insights.js';
 
-const hello = () => {
-  const hr = new Date().getHours();
-  return hr < 5 ? 'לילה טוב' : hr < 12 ? 'בוקר טוב' : hr < 17 ? 'צהריים טובים' : hr < 21 ? 'ערב טוב' : 'לילה טוב';
+const M = (v) => h('span', { class: 'money' }, fmtMoney(v));
+const dateLong = () => new Date().toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' });
+
+// The visible/ordered list the user set in Settings > Home screen (kept since 1.2).
+function widgetPrefs(state) {
+  const list = (state.settings.homeWidgets || []).filter((w) => HOME_WIDGETS[w.id]);
+  const vis = (id) => { const w = list.find((x) => x.id === id); return w ? w.visible !== false : true; };
+  const order = (id) => { const i = list.findIndex((x) => x.id === id); return i < 0 ? 99 : i; };
+  return { vis, order };
+}
+
+// ---------- Financial area ----------
+function finance(state, t, pref) {
+  const f = F.freeUntilSalary(state, t, { scenario: 'conservative' });
+  if (f.status !== 'ok') return emptyFinance(state, f.status);
+  const tz = state.settings.timezone;
+  const age = diffDays(isoOfInstant(f.anchorAt, tz), t);
+  const updated = age <= 0 ? 'עודכן היום' : age === 1 ? 'עודכן אתמול' : `עודכן לפני ${age} ימים`;
+  const negative = f.free < 0;
+  const showFree = pref.vis('projected');
+  const amountText = fmtMoney(f.free);
+  const amount = h('div', { class: `amount money${amountText.length > 8 ? ' long' : ''}${amountText.length > 10 ? ' xlong' : ''}` }, h('bdi', null, amountText));
+  const top = h('div', { class: 'fin-top' },
+    h('div', { class: 'fin-text' },
+      h('div', { class: 'fin-label' }, negative ? 'פער צפוי עד המשכורת' : 'פנוי עד המשכורת'),
+      showFree ? amount : null,
+      h('div', { class: 'fin-meta' }, h('span', { class: 'nw' }, `משכורת ב-${fmtDate(f.salaryDate)}`), h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', { class: 'nw' }, `עוד ${f.days} ימים`)),
+      h('div', { class: 'fin-meta2' }, 'אומדן', h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'), updated, f.lowIsEarlier ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'), `הנקודה הנמוכה ב-${fmtDate(f.lowDate)}`] : null)),
+    h('div', { class: 'fin-plant' }, plant('home', { motion: 'enter' })));
+  const cell = (k, v, id) => (pref.vis(id) ? h('div', { class: 'cell' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, M(v))) : null);
+  const formula = h('div', { class: 'formula', role: 'group', 'aria-label': 'איך מחושב הסכום' },
+    cell('יתרת עו״ש', f.balance, 'balance'),
+    cell('חיובים', f.known + (f.income || 0), 'projected'),
+    cell('הוצאות צפויות', f.estimate, 'projected'));
+  const notes = [];
+  if (negative) notes.push(h('p', { class: 'fin-note' }, 'לפי הנתונים, הכסף לא מספיק עד המשכורת. מסגרת המינוס לא נספרת ככסף פנוי. ', h('a', { class: 'link', href: '#/fin/budget' }, 'מה אפשר להזיז?')));
+  if (f.income) notes.push(h('p', { class: 'fin-note' }, 'החיובים כוללים הכנסה צפויה של ', M(f.income), '.'));
+  if (age > 7) notes.push(h('p', { class: 'fin-note' }, 'היתרה לא עודכנה כבר זמן מה, כך שהאומדן פחות מדויק. ', h('button', { class: 'link', type: 'button', onclick: () => updateBalance() }, 'עדכון יתרה')));
+  return h('section', { class: `fin${negative ? ' negative' : ''}`, 'aria-label': negative ? 'פער צפוי עד המשכורת' : 'פנוי עד המשכורת' },
+    h('a', { class: 'fin-link', href: '#/fin', 'aria-label': isPrivate() ? 'למסך הכסף' : `${negative ? 'פער צפוי' : 'פנוי'} עד המשכורת: ${amountText}. למסך הכסף` }), top, formula, notes);
+}
+
+// No balance or no salary date: say what is missing, never show 0 instead.
+function emptyFinance(state, status) {
+  const hasBalance = (state.anchors || []).length > 0;
+  const hasSalary = (state.recurring || []).some((r) => r.active && r.isSalary);
+  const hasTx = (state.transactions || []).length > 0;
+  const step = (n, done, label, action) => h(typeof action === 'string' ? 'a' : 'button', { class: `step${done ? ' done' : ''}`, type: typeof action === 'string' ? null : 'button', href: typeof action === 'string' ? action : null, onclick: typeof action === 'function' ? action : null },
+    h('span', { class: 'n num', 'aria-hidden': 'true' }, done ? '✓' : String(n)), h('span', { class: 'grow' }, label, done ? h('span', { class: 'sr-only' }, ' (בוצע)') : null), icon('chevron', 16));
+  return h('section', { class: 'fin empty', 'aria-label': 'אין עדיין מספיק נתונים' },
+    h('div', { class: 'fin-top' },
+      h('div', { class: 'fin-text' },
+        h('div', { class: 'fin-label' }, 'פנוי עד המשכורת'),
+        h('div', { class: 'fin-missing' }, 'אין עדיין מספיק נתונים לחישוב.'),
+        h('div', { class: 'fin-meta2' }, status === 'nosalary' ? 'חסר מועד משכורת.' : 'חסרה יתרה עדכנית.')),
+      h('div', { class: 'fin-plant' }, plant('home', { motion: 'enter' }))),
+    h('div', { class: 'steps' },
+      step(1, hasBalance, 'עדכון יתרת העו״ש', () => updateBalance()),
+      step(2, hasSalary, 'מועד וסכום המשכורת', '#/fin/commit'),
+      step(3, hasTx, 'ייבוא עסקאות מהבנק או מהאשראי', '#/fin/import')));
+}
+
+// ---------- Actions: one dominant, two quiet ----------
+const purchaseMark = () => {
+  const s = (tag, a) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in a) el.setAttribute(k, a[k]); return el; };
+  const svg = s('svg', { viewBox: '0 0 120 90', width: '120', height: '90', 'aria-hidden': 'true', focusable: 'false', class: 'pmark' });
+  svg.append(
+    s('path', { d: 'M38 10 A26 26 0 0 0 38 62 Z', fill: '#fff' }),
+    s('circle', { cx: '38', cy: '36', r: '26', fill: 'none', stroke: 'rgba(255,255,255,.55)', 'stroke-width': '1.2' }),
+    s('path', { d: 'M74 26 A26 26 0 0 1 74 78 Z', fill: '#fff' }),
+    s('circle', { cx: '74', cy: '52', r: '26', fill: 'none', stroke: 'rgba(255,255,255,.55)', 'stroke-width': '1.2' }),
+    s('line', { x1: '12', y1: '80', x2: '100', y2: '8', stroke: 'rgba(255,255,255,.85)', 'stroke-width': '1.4' }));
+  return svg;
 };
+function actions() {
+  return h('div', { class: 'home-actions' },
+    h('a', { class: 'purchase p30-action', href: '#/fin/afford' },
+      h('span', { class: 'ptext' }, h('span', { class: 'pt' }, 'בדיקת רכישה'), h('span', { class: 'ps' }, 'מה יקרה אם אקנה?'), h('span', { class: 'pa', 'aria-hidden': 'true' }, icon('arrowDownLeft', 22))),
+      purchaseMark()),
+    h('div', { class: 'quiet' },
+      h('button', { class: 'qa p30-action', type: 'button', onclick: () => quickAdd() }, icon('plus', 22), 'הוספת הוצאה'),
+      h('a', { class: 'qa p30-action', href: '#/fin/import' }, icon('download', 22), 'ייבוא עסקאות')));
+}
+
+// ---------- Below the fold ----------
+function attention(state, t) {
+  const al = F.alerts(state, t);
+  const order = { danger: 0, warn: 1, info: 2, ok: 3 };
+  const items = al.filter((a) => a.type !== 'backup' || al.length < 3).sort((a, b) => order[a.level] - order[b.level]).slice(0, 3);
+  const review = state.transactions.filter((x) => x.needsReview).length;
+  if (!items.length && !review) return null;
+  const lvl = { danger: ['red', 'דחוף'], warn: ['amber', 'לשים לב'], info: ['blue', 'מידע'] };
+  return h('section', { class: 'hsec', 'aria-labelledby': 'h-att' }, h('h2', { class: 'hsec-title', id: 'h-att' }, 'דורש תשומת לב'),
+    h('div', { class: 'rows' },
+      items.map((a) => { const [c, word] = lvl[a.level] || lvl.info; return h('a', { class: 'hrow', href: a.to }, h('span', { class: `dot-i ${c}`, 'aria-hidden': 'true' }), h('span', { class: 'sr-only' }, word + ': '), h('span', { class: 'grow' }, a.text), icon('chevron', 16)); }),
+      review ? h('a', { class: 'hrow', href: '#/fin/tx?filter=review' }, h('span', { class: 'dot-i', 'aria-hidden': 'true' }), h('span', { class: 'grow' }, `${review} עסקאות מחכות לסיווג`), icon('chevron', 16)) : null));
+}
+
+function agenda(t) {
+  const items = allItems();
+  const weekAgo = Date.now() - 7 * 86400000;
+  const postponed = items.filter((it) => it.kind === 'task' && !it.done && (it.ref.postponements || []).some((p) => (p.at || 0) >= weekAgo)).length;
+  const overdue = items.filter((it) => !it.done && !it.cancelled && it.date && it.date < t).length;
+  const dated = upcomingItems(3);
+  const loose = dated.length >= 3 ? [] : items.filter((it) => it.kind === 'task' && !it.done && !it.cancelled && !it.date).sort((a, b) => a.priority - b.priority).slice(0, 3 - dated.length);
+  const overload = postponed >= 3 || overdue >= 3;
+  return h('section', { class: 'hsec', 'aria-labelledby': 'h-agenda' },
+    h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title', id: 'h-agenda' }, 'על הפרק'), h('a', { class: 'link', href: '#/tasks' }, 'לכל המשימות')),
+    overload ? h('div', { class: 'hnote' },
+      h('div', null, postponed >= 3 ? `נדחו ${postponed} משימות השבוע. לצמצם את המיקוד?` : `${overdue} משימות באיחור. לצמצם את המיקוד?`),
+      h('a', { class: 'link', href: '#/tasks?view=overdue' }, 'לעבור על המשימות')) : null,
+    dated.length || loose.length
+      ? h('div', { class: 'rows tasks-rows' }, dated.map((it) => taskRow(it, t)), loose.map((it) => taskRow(it, t)))
+      : h('p', { class: 'fin-meta2' }, 'אין משימות להיום.'));
+}
+
+function focusGoal(state, t, desktop) {
+  const g = state.goals.filter((x) => x.status === 'active').sort((a, b) => (a.priority || 99) - (b.priority || 99))[0];
+  if (!g) return null;
+  const m = F.goalMetric(g, state, t);
+  const money = g.unit === 'money' || ['emergency_fund', 'net_salary', 'gross_salary', 'overdraft'].includes(g.metricSource);
+  const fmtV = (v) => (v == null ? '-' : money ? fmtMoney(v) : String(v));
+  const ms = g.milestones || [];
+  const next = ms.filter((x) => !x.done).sort((a, b) => ((a.date || '9') < (b.date || '9') ? -1 : 1))[0];
+  return h('section', { class: 'hsec goal', 'aria-labelledby': 'h-goal' },
+    h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title', id: 'h-goal' }, 'מטרה במיקוד'), h('a', { class: 'link', href: '#/goals' }, 'לכל המטרות')),
+    h('div', { class: 'goal-body' },
+      h('div', { class: 'grow' },
+        h('div', { class: 'goal-name' }, g.name),
+        m.pct != null
+          ? [h('div', { class: 'goal-val' }, h('span', { class: money ? 'money' : 'num' }, h('bdi', null, fmtV(m.current)))),
+            h('div', { class: 'fin-meta2' }, 'מתוך ', h('span', { class: money ? 'money' : 'num' }, h('bdi', null, fmtV(m.target)))),
+            h('div', { class: 'gbar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-label': isPrivate() ? 'התקדמות במטרה' : `התקדמות ${g.name}`, 'aria-valuenow': isPrivate() ? null : String(Math.round(m.pct * 100)) }, h('span', { style: { width: `${Math.round(m.pct * 100)}%` } }))]
+          : h('div', { class: 'fin-meta2' }, g.metricSource === 'none' || !g.metricSource ? 'מטרה איכותית, נמדדת באבני הדרך' : 'אין עדיין ערך נוכחי או יעד מספרי'),
+        next ? h('div', { class: 'goal-next' }, 'הצעד הבא: ', next.title || next.text || '', next.date ? ` · ${fmtDate(next.date)}` : '') : null),
+      desktop ? h('div', { class: 'goal-plant' }, plant('goals', { motion: 'none' })) : null));
+}
+
+function road(state, t) {
+  const sd = state.settings.cycleStartDay;
+  const cur = F.cycleOf(t, sd);
+  const variable = new Set(state.categories.filter((c) => F.categoryLayer(c) === 'flex').map((c) => c.id));
+  const sumFlex = (key, upTo) => { const m = F.spendingByCategory(state, key, upTo ? { to: upTo } : {}); let s = 0; for (const [id, v] of Object.entries(m)) if (variable.has(id)) s += v; return s; };
+  const elapsed = diffDays(cur.start, t);
+  const bars = [];
+  for (let i = 3; i >= 1; i--) {
+    const c = F.cycleByKey(F.shiftCycleKey(cur.key, -i), sd);
+    const v = sumFlex(c.key);
+    if (v > 0) bars.push({ label: `${+c.start.slice(5, 7)}/${c.start.slice(2, 4)}`, value: v });
+  }
+  const nowV = sumFlex(cur.key);
+  if (bars.length < 1 || nowV <= 0) return null;
+  bars.push({ label: 'עכשיו', value: nowV, current: true });
+  const prev = F.cycleByKey(F.shiftCycleKey(cur.key, -1), sd);
+  const prevSame = sumFlex(prev.key, addDays(prev.start, elapsed));
+  const diff = Math.round(nowV - prevSame);
+  const sentence = prevSame > 0
+    ? (diff <= 0 ? ['עד היום במחזור הוצאת על גמישות ', M(nowV), ', פחות ב-', M(-diff), ' מהמחזור הקודם באותה נקודה.'] : ['עד היום במחזור הוצאת על גמישות ', M(nowV), ', יותר ב-', M(diff), ' מהמחזור הקודם באותה נקודה.'])
+    : ['עד היום במחזור הוצאת על גמישות ', M(nowV), '.'];
+  const done = allItems().filter((it) => it.done && (it.ref.completedAt || it.ref.doneAt || 0) >= Date.now() - 7 * 86400000).length;
+  return h('section', { class: 'hsec', 'aria-labelledby': 'h-road' }, h('h2', { class: 'hsec-title', id: 'h-road' }, 'הדרך שעברת'),
+    h('div', { class: 'road' },
+      h('div', { class: 'grow' }, h('p', { class: 'road-text' }, sentence), h('div', { class: 'fin-meta2' }, 'הוצאות גמישות לפי מחזור משכורת, מנתונים שנרשמו'),
+        done ? h('div', { class: 'fin-meta2' }, `השבוע הושלמו ${done} משימות ואבני דרך.`) : null),
+      barsChart(bars, { width: 170, height: 100, aria: 'הוצאות גמישות לפי מחזור' })));
+}
+
+function insight(state, t) {
+  const recs = visibleInsights({ ...state, tasks: store.all('tasks'), career: store.all('career') }, t, store.all('decisions'));
+  if (!recs.length) return null;
+  return h('section', { class: 'hsec', 'aria-labelledby': 'h-ins' }, h('h2', { class: 'hsec-title', id: 'h-ins' }, 'תובנה'),
+    h('a', { class: 'hrow insight', href: '#/suggest' }, h('span', { class: 'grow' }, h('span', { class: 'ins-t' }, recs[0].title),
+      h('span', { class: 'fin-meta2' }, recs.length > 1 ? `ועוד ${recs.length - 1} המלצות` : 'להמלצה המלאה')), icon('chevron', 16)));
+}
 
 export function renderHome() {
   const state = S();
   const t = today();
-  const s = state.settings;
-  const salary = F.nextSalary(state, t);
-  const horizon = salary ? addDays(salary.date, -1) : addDays(t, 31);
-  const fc = F.forecast(state, { today: t, horizon, includeEstimates: false });
-  const fcEst = F.forecast(state, { today: t, horizon, includeEstimates: true });
-  const bs = F.budgetSummary(state, t);
-  const ps = F.plannedSurplus(state, t);
-  const al = F.alerts(state, t);
-  const empty = !state.categories.length && !state.anchors.length && !state.transactions.length;
-
-  const W = {};
-  W.attention = () => {
-    if (!al.length) return null;
-    const order = { danger: 0, warn: 1, info: 2, ok: 3 };
-    const items = al.slice().sort((a, b) => order[a.level] - order[b.level]).slice(0, 5);
-    return h('section', { class: 'card glass', 'aria-label': 'דורש תשומת לב' }, h('h2', null, 'דורש תשומת לב'),
-      h('div', { class: 'stack' }, items.map((a) => h('a', { href: a.to, class: `notice ${a.level === 'danger' ? 'red' : a.level === 'warn' ? 'amber' : a.level === 'ok' ? 'green' : 'blue'}`, style: { display: 'block', textDecoration: 'none' } }, a.text))));
-  };
-  W.balance = () => {
-    const eb = F.estimatedBalance(state, t);
-    if (!eb) return h('section', { class: 'card glass' }, h('h2', null, 'יתרת עו״ש'),
-      h('p', { class: 'muted', style: { margin: '0 0 12px' } }, 'עוד לא הוזנה יתרה. בלי יתרה אין תחזית — לא ננחש מספרים.'),
-      h('button', { class: 'btn small', onclick: () => updateBalance() }, 'עדכון יתרה'));
-    const limit = Number(s.overdraftLimit) || 0;
-    const used = eb.balance < 0 ? -eb.balance : 0;
-    return h('section', { class: 'card glass' },
-      h('div', { class: 'between' }, h('h2', { style: { margin: 0 } }, 'יתרת עו״ש משוערת'), h('button', { class: 'btn small secondary', onclick: () => updateBalance() }, 'עדכון')),
-      h('div', { class: `big mt ${eb.balance < 0 ? 'neg' : ''}` }, money(eb.balance, { decimals: !Number.isInteger(eb.balance) })),
-      h('div', { class: 'small muted mt' }, `עודכן מהבנק ${fmtInstant(eb.anchor.at)}`, eb.movementsSince ? ` · כולל ${eb.movementsSince} תנועות שהוזנו מאז` : ''),
-      limit ? h('div', { class: 'mt' }, h('div', { class: 'between small' }, h('span', { class: 'muted' }, 'ניצול מסגרת המינוס'), h('span', null, money(used), ' / ', money(limit))), progress(used / limit, used / limit > 0.8 ? 'red' : 'amber')) : null);
-  };
-  W.projected = () => {
-    if (fc.unknown) return null;
-    const bsal = fc.beforeSalary;
-    const days = salary ? diffDays(t, salary.date) : null;
-    return h('a', { class: 'card glass', href: '#/fin/flow', style: { display: 'block', textDecoration: 'none' } },
-      h('h2', null, salary ? `עד המשכורת · עוד ${days} ימים (${fmtDate(salary.date)})` : 'תחזית ל־30 יום'),
-      h('div', { class: 'grid2' },
-        h('div', null, h('div', { class: 'small muted' }, 'לפי התחייבויות ידועות'), h('div', { class: `mid ${fc.min.balance < 0 ? 'neg' : ''}` }, money(bsal ? bsal.endBalance : fc.series.at(-1).balance)), h('div', { class: 'tiny muted' }, 'יתרה צפויה ערב המשכורת')),
-        h('div', null, h('div', { class: 'small muted' }, 'כולל אומדן צריכה'), h('div', { class: `mid ${fcEst.min.balance < 0 ? 'neg' : ''}` }, money(fcEst.beforeSalary ? fcEst.beforeSalary.endBalance : fcEst.series.at(-1).balance)), h('div', { class: 'tiny muted' }, 'תחזית, לא עובדה'))),
-      fc.overLimit ? h('div', { class: 'notice red mt small' }, `סכנת חוסר כיסוי ב־${fmtDate(fc.overLimit.date)}`) : null);
-  };
-  W.budget = () => {
-    if (!state.categories.length) return null;
-    return h('a', { class: 'card glass', href: '#/fin/budget', style: { display: 'block', textDecoration: 'none' } },
-      h('div', { class: 'grid2' },
-        h('div', null, h('h2', null, 'נותר החודש'), h('div', { class: `mid ${bs.totalLeft < 0 ? 'neg' : ''}` }, money(bs.totalLeft)), h('div', { class: 'tiny muted mt' }, `מתוך ${fmtMoney(bs.totalPlanned)} · עד ${fmtDate(bs.cycle.end)}`), h('div', { class: 'mt' }, progress(bs.totalPlanned ? bs.totalSpent / bs.totalPlanned : 0, bs.totalLeft < 0 ? 'red' : ''))),
-        h('div', null, h('h2', null, 'נותר השבוע'), h('div', { class: `mid ${bs.week.left < 0 ? 'neg' : ''}` }, money(bs.week.left)), h('div', { class: 'tiny muted mt' }, `מסגרת שבועית ${fmtMoney(bs.week.allowance)}`), h('div', { class: 'mt' }, progress(bs.week.allowance ? bs.week.spent / bs.week.allowance : 0, bs.week.left < 0 ? 'red' : 'blue')))));
-  };
-  W.salary = () => {
-    if (!ps.income && !salary) return null;
-    return h('section', { class: 'card glass' }, h('div', { class: 'grid2' },
-      h('div', null, h('h2', null, 'הכנסה חודשית'), h('div', { class: 'mid' }, money(ps.income)), h('div', { class: 'tiny muted mt' }, salary ? `משכורת הבאה: ${fmtDate(salary.date)}` : '')),
-      h('div', null, h('h2', null, 'עודף / גירעון מתוכנן'), h('div', { class: `mid ${ps.surplus < 0 ? 'neg' : 'pos'}` }, money(ps.surplus, { sign: true })), h('div', { class: 'tiny muted mt' }, 'הכנסה פחות תקציב מתוכנן'))));
-  };
-  W.priorities = () => {
-    const p = (s.priorities || []).filter(Boolean);
-    return h('a', { class: 'card glass', href: '#/settings/priorities', style: { display: 'block', textDecoration: 'none' } }, h('h2', null, 'שלוש העדיפויות כרגע'),
-      p.length ? h('ol', { style: { margin: 0, paddingInlineStart: '20px' } }, p.map((x) => h('li', { style: { padding: '3px 0' } }, x))) : h('div', { class: 'muted small' }, 'עוד לא הוגדרו. לחץ כדי להגדיר.'));
-  };
-  W.goals = () => {
-    const goals = state.goals.filter((g) => g.status === 'active').sort((a, b) => (a.priority || 99) - (b.priority || 99)).slice(0, 5);
-    if (!goals.length) return null;
-    return h('a', { class: 'card glass', href: '#/goals', style: { display: 'block', textDecoration: 'none' } }, h('h2', null, 'מטרות העל'),
-      h('div', { class: 'stack' }, goals.map((g) => {
-        const m = F.goalMetric(g, state, t);
-        const ms = g.milestones || [];
-        const doneMs = ms.filter((x) => x.done).length;
-        return h('div', null, h('div', { class: 'between small' }, h('span', { class: 'ellipsis' }, `${g.priority ? g.priority + '. ' : ''}${g.name}`),
-          h('span', { class: 'muted' }, m.pct != null ? `${Math.round(m.pct * 100)}%` : ms.length ? `${doneMs}/${ms.length} אבני דרך` : 'לא מדיד')),
-          m.pct != null ? progress(m.pct, 'green') : ms.length ? progress(doneMs / ms.length, 'blue') : null);
-      })));
-  };
-  W.fund = () => {
-    const target = Number(s.emergencyFundTarget) || 0;
-    if (!target) return null;
-    const bal = F.savingsBalance(state);
-    return h('section', { class: 'card glass' }, h('div', { class: 'between' }, h('h2', { style: { margin: 0 } }, 'קרן ביטחון'), h('span', { class: 'small muted' }, money(bal), ' / ', money(target))),
-      h('div', { class: 'mt' }, progress(bal / target, 'green')), h('div', { class: 'tiny muted mt' }, 'לפי הפקדות שבוצעו בפועל, לא לפי תכנון'));
-  };
-  W.salaryTarget = () => {
-    const sal = s.salary || {};
-    if (!sal.netTarget || !sal.currentNet) return null;
-    return h('section', { class: 'card glass' }, h('div', { class: 'between' }, h('h2', { style: { margin: 0 } }, 'יעד השכר (נטו)'), h('span', { class: 'small muted' }, money(sal.currentNet), ' / ', money(sal.netTarget))),
-      h('div', { class: 'mt' }, progress(sal.currentNet / sal.netTarget, 'blue')),
-      sal.netMin ? h('div', { class: 'tiny muted mt' }, `רף מינימלי: ${fmtMoney(sal.netMin)} · חסרים ${fmtMoney(Math.max(0, sal.netMin - sal.currentNet))}`) : null);
-  };
-  W.milestones = () => {
-    const list = [];
-    for (const g of state.goals) if (g.status === 'active') for (const m of g.milestones || []) if (!m.done && m.date) list.push({ ...m, goal: g.name });
-    list.sort((a, b) => (a.date < b.date ? -1 : 1));
-    if (!list.length) return null;
-    return h('a', { class: 'card glass', href: '#/goals', style: { display: 'block', textDecoration: 'none' } }, h('h2', null, 'אבני דרך קרובות'),
-      h('div', { class: 'stack' }, list.slice(0, 4).map((m) => h('div', { class: 'between small' }, h('span', { class: 'ellipsis' }, m.title), h('span', { class: m.date < t ? 'neg' : 'muted' }, fmtDate(m.date))))));
-  };
-  W.tasks = () => {
-    const list = upcomingItems(5).filter((it) => it.kind === 'task');
-    if (!list.length) return null;
-    return h('section', { class: 'card glass' }, h('div', { class: 'between' }, h('h2', { style: { margin: 0 } }, 'משימות קרובות'), h('a', { class: 'small muted', href: '#/tasks' }, 'הכול')),
-      h('div', { class: 'list mt', style: { margin: '0 -18px -10px' } }, list.map((it) => taskRow(it, t))));
-  };
-  W.insight = () => {
-    const recs = visibleInsights({ ...state, tasks: store.all('tasks'), career: store.all('career') }, t, store.all('decisions'));
-    if (recs.length) return h('a', { class: 'card glass', href: '#/suggest', style: { display: 'block', textDecoration: 'none' } },
-      h('div', { class: 'between' }, h('h2', { style: { margin: 0 } }, 'המלצה'), h('span', { class: 'tiny muted' }, recs.length > 1 ? `עוד ${recs.length - 1}` : '')),
-      h('div', { class: 'title mt' }, recs[0].title), h('div', { class: 'small muted', style: { marginTop: '4px' } }, recs[0].finding));
-    return legacyInsight();
-  };
-  const legacyInsight = () => {
-    // Only when there is enough data; never invented.
-    const rows = bs.rows.filter((r) => r.group === 'variable' && r.prevSpent > 0 && r.spent > 0);
-    const elapsed = diffDays(bs.cycle.start, t) + 1;
-    if (elapsed < 10 || !rows.length) return null;
-    const ranked = rows.map((r) => ({ ...r, pace: r.forecastEnd ?? r.spent, delta: (r.forecastEnd ?? r.spent) - r.prevSpent })).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
-    const r = ranked[0];
-    if (Math.abs(r.delta) < 50) return null;
-    return h('section', { class: 'card glass' }, h('h2', null, 'תובנה'),
-      h('div', null, `בקצב הנוכחי, ההוצאה על ${r.name} צפויה להגיע לכ־${fmtMoney(r.pace)} עד סוף המחזור, ${r.delta > 0 ? 'יותר' : 'פחות'} מהחודש הקודם (${fmtMoney(r.prevSpent)}).`),
-      h('div', { class: 'tiny muted mt' }, `מבוסס על ${elapsed} ימים במחזור הנוכחי. זו הקצנה של הקצב, לא ודאות.`));
-  };
-
-  const head = h('header', { class: 'topbar' },
-    h('div', null, h('h1', null, `${hello()}${s.profileName ? ', ' + s.profileName : ''}`), h('div', { class: 'sub' }, new Date().toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' }))),
-    syncBadge());
-
-  if (empty) {
-    return h('div', null, head, h('section', { class: 'card glass' },
-      h('h2', null, 'מתחילים'),
-      h('p', { style: { marginTop: 0 } }, 'המערכת ריקה. אפשר לטעון נתוני ניסיון כדי לבדוק אותה, או לייבא את קובץ נתוני הפתיחה האישי.'),
-      h('div', { class: 'btn-row' }, h('a', { class: 'btn', href: '#/settings/data' }, 'נתוני ניסיון / ייבוא נתוני פתיחה'))));
+  const pref = widgetPrefs(state);
+  const head = h('header', { class: 'home-head' }, h('div', { class: 'kicker' }, dateLong()), h('h1', null, 'מה קורה היום?'));
+  const isEmpty = !state.categories.length && !state.anchors.length && !state.transactions.length;
+  if (isEmpty) {
+    return h('div', { class: 'home' }, head, emptyFinance(state, 'nobalance'),
+      h('p', { class: 'fin-note' }, 'רוצה לראות איך זה נראה עם נתונים? ', h('a', { class: 'link', href: '#/settings/data' }, 'נתוני ניסיון או נתוני פתיחה')));
   }
-  const wl = [...(s.homeWidgets || [])];
-  for (const id of Object.keys(HOME_WIDGETS)) if (!wl.some((w) => w.id === id)) wl.push({ id, visible: true }); // new widgets appear by default
-  const widgets = wl.filter((w) => w.visible && W[w.id]).map((w) => W[w.id]()).filter(Boolean);
-  return h('div', null, head, widgets,
-    h('div', { class: 'center mt' }, h('a', { class: 'small muted', href: '#/settings/home' }, 'התאמת מסך הבית')));
+  const wide = matchMedia('(min-width: 960px)').matches;
+  // Lower sections in the user's order; a hidden widget is not shown.
+  const lower = [['attention', () => attention(state, t)], ['tasks', () => agenda(t)], ['goals', () => focusGoal(state, t, wide)], ['insight', () => insight(state, t)]]
+    .filter(([id]) => pref.vis(id)).sort((a, b) => pref.order(a[0]) - pref.order(b[0])).map(([, fn]) => fn()).filter(Boolean);
+  const roadEl = road(state, t);
+  const reviewEl = h('section', { class: 'hsec' }, h('a', { class: 'review-link', href: '#/review' },
+    h('span', { class: 'grow' }, h('span', { class: 'hsec-title' }, 'הסיכום השבועי'), h('span', { class: 'fin-meta2', style: { display: 'block' } }, 'מה הושלם, מה דורש תשומת לב ומה הלאה')), icon('chevron', 18)));
+  const fin = finance(state, t, pref);
+  queueMicrotask(() => fitHero());
+  if (wide) {
+    return h('div', { class: 'home wide' }, head,
+      h('div', { class: 'home-top' }, fin, actions()),
+      h('div', { class: 'home-lower' }, lower, roadEl, reviewEl));
+  }
+  return h('div', { class: 'home' }, head, fin, actions(), lower, roadEl, reviewEl);
 }
+
+// Keeps the amount, the ₪ sign and the plant from overlapping: shrink the plant to 72px,
+// then hide only the plant, then step the amount down. Runs after layout and on resize.
+export function fitHero() {
+  const top = document.querySelector('.fin .fin-top');
+  const amt = top?.querySelector('.amount');
+  if (!top || !top.isConnected) return;
+  // In privacy mode the amount is a fixed skeleton bar: nothing to fit, keep the figure.
+  if (document.body.classList.contains('privacy')) { top.classList.remove('plant-small', 'plant-off'); if (amt) amt.style.fontSize = ''; return; }
+  top.classList.remove('plant-small', 'plant-off');
+  if (amt) amt.style.fontSize = '';
+  // Measures the figure's box, not the figure: its idle sway must not count as an overlap.
+  const box = top.querySelector('.fin-plant');
+  const over = () => {
+    if (amt && amt.scrollWidth > amt.clientWidth + 1) return true;
+    if (!box || getComputedStyle(box).display === 'none' || !amt) return false;
+    const a = amt.querySelector('bdi')?.getBoundingClientRect() || amt.getBoundingClientRect();
+    return a.left < box.getBoundingClientRect().right + 24;
+  };
+  if (over()) top.classList.add('plant-small');
+  if (over()) top.classList.add('plant-off');
+  let guard = 0;
+  while (amt && over() && guard++ < 20) amt.style.fontSize = `${Math.max(28, parseFloat(getComputedStyle(amt).fontSize) - 4)}px`;
+}
+let fitBound = false;
+if (!fitBound && typeof window !== 'undefined') { fitBound = true; window.addEventListener('resize', () => requestAnimationFrame(fitHero)); }
 export { HOME_WIDGETS };
