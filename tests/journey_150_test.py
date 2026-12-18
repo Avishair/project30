@@ -89,7 +89,7 @@ STATE = """Promise.all([import('./js/data/store.js'), import('./js/core/finance.
   const budgetTx = tx.filter((x) => F.KINDS[x.kind]?.budget === 1);
   return JSON.stringify({ n: tx.length, bal: eb && eb.balance, anchor: eb && eb.anchor, rides, pending, review: tx.filter((x) => x.needsReview).length,
     auto: budgetTx.filter((x) => x.categoryId && !x.needsReview).length, budgetN: budgetTx.length,
-    plan: { status: plan.status, missing: plan.missing, spend: plan.spend, surplus: plan.surplus, reduce: plan.reduce, exit: plan.exit, income: plan.income, rec: (plan.rec || []).map((r) => [r.name, r.amount, r.care, r.typical]) },
+    plan: { status: plan.status, missing: plan.missing, irregular: plan.irregular, spend: plan.spend, surplus: plan.surplus, reduce: plan.reduce, exit: plan.exit, income: plan.income, rec: (plan.rec || []).map((r) => [r.name, r.amount, r.care, r.typical]) },
     cap: { status: cap.status, amount: cap.amount, limitBy: cap.limitBy }, est: f.estimate, parts, dupes: h.counts.dupes, merges: h.counts.merges, healthReview: h.counts.review });
 })"""
 
@@ -173,7 +173,7 @@ async def main():
         check('7. food: recommended at least what is really spent (protected)', food and food[2] == 'protected' and food[1] >= (food[3] or 0), json.dumps(food, ensure_ascii=False))
         check('7. CrossFit kept', rec.get('קרוספיט') and rec['קרוספיט'][1] >= 450, json.dumps(rec.get('קרוספיט'), ensure_ascii=False))
         misc = rec.get('שונות')
-        check('7. the laptop is a one-off, not the habit', misc and misc[3] is not None and misc[3] < 1000, json.dumps(misc, ensure_ascii=False))
+        check('7. the laptop is not the habit, and its cost is not deleted', misc and misc[3] is not None and misc[3] < 1000 and pl['irregular'] > 0, json.dumps({'misc': misc, 'irregular': pl.get('irregular')}, ensure_ascii=False))
         check('7. income from actual salary', pl['income']['source'] == 'actual' and abs(pl['income']['amount'] - 9000) < 1, json.dumps(pl['income']))
         check('7. spending capacity computed', s6['cap']['status'] == 'ok', json.dumps(s6['cap']))
         check('7. breakdown adds up to the forecast', s6['parts'] is not None and abs(s6['parts'] - s6['est']) < 0.05, f"{s6['parts']} vs {s6['est']}")

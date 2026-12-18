@@ -1,6 +1,8 @@
 // Recommendations screen. The system suggests; the user decides. Nothing is added automatically.
 import * as store from '../data/store.js';
-import { visibleInsights, computeInsights } from '../core/insights.js';
+import { visibleInsights, computeInsights, factsHash } from '../core/insights.js';
+import { openKnowledge, knowledgeLibrary } from './knowledge.js';
+import { openExplain } from './explain.js';
 import { addDays } from '../core/dates.js';
 import { h, topbar, seg, openSheet, toast, empty, fmtMoney, fmtInstant, field, input } from '../ui.js';
 import { S, today } from './common.js';
@@ -14,7 +16,7 @@ const DEC = { accepted: 'אושרה', rejected: 'נדחתה', snooze: 'נדחת�
 let showHistory = false;
 
 async function decide(ins, decision, extra = {}) {
-  await store.put('decisions', { id: `dec-${ins.key}`.replace(/[^\w:-]/g, '_').slice(0, 120), key: ins.key, title: ins.title, decision, at: Date.now(), impact: ins.impact || 0, ...extra }, { logText: `המלצה "${ins.title}": ${DEC[decision]}` });
+  await store.put('decisions', { id: `dec-${ins.key}`.replace(/[^\w:-]/g, '_').slice(0, 120), key: ins.key, ruleId: ins.ruleId || null, version: ins.version || null, hash: factsHash(ins), title: ins.title, decision, at: Date.now(), impact: ins.impact || 0, ...extra }, { logText: `המלצה "${ins.title}": ${DEC[decision]}` });
 }
 
 function reasonThen(ins, decision, label) {
@@ -38,6 +40,9 @@ function act(ins) {
     budgetEditor(cycleOf(today(), store.settings().cycleStartDay).key);
     toast(`הצעה: ${fmtMoney(a.amount)} ל${ins.title.split(':')[0]}. השינוי יישמר רק כשתלחץ "שמירה".`, { ms: 8000, privateText: 'ההצעה מולאה. השינוי יישמר רק כשתלחץ "שמירה".' });
   } else if (a.type === 'open') location.hash = a.href;
+  else if (a.type === 'explain') { openExplain(); return; }
+  else if (a.type === 'knowledge') { openKnowledge(a.topic); return; }
+  else if (a.type === 'link') { window.open(a.href, '_blank', 'noopener'); return; }
   decide(ins, 'converted', { action: a.type });
 }
 
@@ -48,16 +53,18 @@ export function renderSuggestions() {
   const total = computeInsights({ ...state, tasks: store.all('tasks'), career: store.all('career') }, t).length;
   const card = (ins) => h('section', { class: 'card glass' },
     h('div', { class: 'between' }, h('span', { class: 'pill' }, ins.domain), h('span', { class: 'tiny muted' }, `ודאות: ${ins.confidence}`)),
-    h('div', { class: 'mid', style: { fontSize: '19px', marginTop: '8px' } }, ins.title),
-    h('p', { style: { margin: '8px 0 0' } }, ins.finding),
+    h('div', { class: 'mid pv', style: { fontSize: '19px', marginTop: '8px' } }, ins.title),
+    h('p', { class: 'pv', style: { margin: '8px 0 0' } }, ins.finding),
     h('p', { class: 'small muted', style: { margin: '6px 0 0' } }, ins.why),
     h('details', { class: 'more' }, h('summary', null, 'על מה זה מבוסס'),
-      ins.evidence ? h('div', { class: 'small' }, ins.evidence) : null, ins.period ? h('div', { class: 'tiny muted mt' }, `תקופה: ${ins.period}`) : null,
-      ins.limits ? h('div', { class: 'tiny muted' }, `מגבלות: ${ins.limits}`) : null),
+      ins.evidence ? h('div', { class: 'small pv' }, ins.evidence) : null, ins.period ? h('div', { class: 'tiny muted mt' }, `תקופה: ${ins.period}`) : null,
+      ins.limits ? h('div', { class: 'tiny muted' }, `מגבלות: ${ins.limits}`) : null,
+      ins.ruleId ? h('div', { class: 'tiny muted' }, `כלל ${ins.ruleId} (גרסה ${ins.version || 1})${ins.sources?.length ? ` · מקורות: ${ins.sources.join(', ')}` : ''}${ins.successMetric && ins.successMetric !== '-' ? ` · מדד הצלחה: ${ins.successMetric}` : ''}`) : null),
     h('div', { class: 'notice blue small mt' }, h('strong', null, 'פעולה אפשרית: '), ins.action?.label || '-',
-      ins.impact ? h('div', { class: 'tiny', style: { marginTop: '4px' } }, `השפעה משוערת: ${ins.impact > 0 ? 'כ-' + fmtMoney(ins.impact) + ' בחודש' : fmtMoney(ins.impact) + ' בחודש (התאמה לתקציב)'}`) : null),
+      null),
     h('div', { class: 'btn-row mt' },
-      h('button', { class: 'btn small', onclick: () => act(ins) }, ins.action?.type === 'budget' ? 'לפתוח את התקציב' : ins.action?.type === 'goal' ? 'להפוך למטרה' : ins.action?.type === 'open' ? 'לטפל' : ins.action?.type === 'experiment' ? 'להפוך לניסוי' : 'להפוך למשימה'),
+      h('button', { class: 'btn small', onclick: () => act(ins) }, ins.action?.type === 'budget' ? 'לפתוח את התקציב' : ins.action?.type === 'goal' ? 'להפוך למטרה' : ['open', 'explain', 'link', 'knowledge'].includes(ins.action?.type) ? ins.action.label : ins.action?.type === 'experiment' ? 'להפוך לניסוי' : 'להפוך למשימה'),
+      ins.topic && ins.action?.type !== 'knowledge' ? h('button', { class: 'btn small ghost', onclick: () => openKnowledge(ins.topic) }, 'למה זה חשוב?') : null,
       h('button', { class: 'btn small secondary', onclick: async () => { await decide(ins, 'accepted'); toast('סומן כמקובל, בלי פעולה נוספת'); } }, 'מקובל'),
       h('button', { class: 'btn small secondary', onclick: () => reasonThen(ins, 'snooze', 'להזכיר מאוחר יותר') }, 'אחר כך'),
       h('button', { class: 'btn small secondary', onclick: () => reasonThen(ins, 'rejected', 'דחיית ההמלצה') }, 'דחייה'),
@@ -71,5 +78,6 @@ export function renderSuggestions() {
       ? (hist.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, hist.map((d) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'title small' }, d.title), h('div', { class: 'meta' }, `${DEC[d.decision]} · ${fmtInstant(d.at)}${d.reason ? ' · ' + d.reason : ''}${d.until ? ' · עד ' + d.until : ''}`)),
           h('button', { class: 'btn small ghost', onclick: () => store.purge('decisions', [d.id]) }, 'להחזיר')))) : empty('עוד לא התקבלו החלטות.'))
       : (list.length ? list.map(card) : empty(total ? 'טיפלת בכל ההמלצות הפתוחות.' : 'עוד אין מספיק נתונים להמלצות. אחרי ייבוא כמה חודשים של עסקאות וסיווג שלהן, יופיעו כאן המלצות.')),
+    knowledgeLibrary(),
     h('p', { class: 'tiny muted mt' }, 'ההמלצות מחושבות במכשיר, מתוך הנתונים שלך בלבד, בעזרת כללים וסטטיסטיקה פשוטה. בלי בינה מלאכותית חיצונית. שום המלצה לא משנה מטרה, תקציב או הרגל בלי אישור שלך. קשר סטטיסטי אינו בהכרח סיבה.'));
 }

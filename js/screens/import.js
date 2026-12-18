@@ -188,7 +188,7 @@ export function renderImport() {
     const imports = store.settings().imports || [];
     const auto = items.filter((t) => t.autoCat || (t.categoryId && !t.needsReview)).length;
     const attention = items.filter((t) => t.needsReview).length + (preview.missing || []).length + paid.unsure.length;
-    const summary = { id: batch, at: now, multi: preview.multi || {}, count: items.length, updated: updated.length, merged: merged.length, skipped: preview.stats.duplicates, auto, closed: paid.close.length, attention, balance: saveBal ? { amount: fileBal.amount, date: fileBal.date, time: fileBal.time || null } : null, from: preview.stats.from, to: preview.stats.to };
+    const summary = { id: batch, at: now, source, methodId, multi: preview.multi || {}, count: items.length, updated: updated.length, merged: merged.length, skipped: preview.stats.duplicates, auto, closed: paid.close.length, attention, balance: saveBal ? { amount: fileBal.amount, date: fileBal.date, time: fileBal.time || null } : null, from: preview.stats.from, to: preview.stats.to };
     await store.put('settings', { ...store.settings(), imports: [summary, ...imports].slice(0, 20) });
     showSummary(summary, paid.unsure);
     drawRecent();

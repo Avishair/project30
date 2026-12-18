@@ -10,7 +10,7 @@ const budgetKind = (t) => KINDS[t.kind]?.budget !== 0;
 
 // Called after the user chose a category for one or more transactions.
 // Returns an undo function.
-export async function learn(items) {
+export async function learn(items, { force = false } = {}) {
   const rules = store.all('rules');
   const before = [];
   const addedRules = [];
@@ -23,6 +23,8 @@ export async function learn(items) {
     if (rule && !rule.fallback) {
       // A specific rule exists. If it agrees, the user just confirmed it: stop asking for review.
       if (rule.categoryId === t.categoryId && rule.needsReview) { changedRules.push(rule); await store.put('rules', { ...rule, needsReview: false }); }
+      // "Always" for this merchant: the rule follows your correction.
+      else if (force && rule.categoryId !== t.categoryId) { changedRules.push(rule); await store.put('rules', { ...rule, categoryId: t.categoryId, needsReview: false }, { logText: `עודכן כלל: ${rule.match}` }); }
       continue;
     }
     const r = { id: uid('rule-l'), match: t.merchant.trim(), categoryId: t.categoryId, learned: true };

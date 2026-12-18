@@ -7,7 +7,7 @@ import { h, toast, fmtMoney, fmtDate, confirmDialog } from '../ui.js';
 import { today } from './common.js';
 import { uid } from '../core/model.js';
 
-const line = (t) => h('div', { class: 'tiny pv' }, `${fmtDate(t.date)} · ${t.merchant || '-'} · ${fmtMoney(t.amount, { decimals: true })}`);
+const line = (t) => h('div', { class: 'tiny pv pv-any' }, `${fmtDate(t.date)} · ${t.merchant || '-'} · ${fmtMoney(t.amount, { decimals: true })}`);
 
 export function healthSection() {
   const box = h('div');
@@ -25,12 +25,13 @@ export function healthSection() {
       fixN ? h('details', { class: 'more' }, h('summary', null, 'מה יתוקן'),
         d.fixes.dupes.map((x) => h('div', null, h('div', { class: 'tiny muted' }, x.moved ? 'עסקה זמנית שהתעדכנה ביום אחר. תועבר לסל:' : 'כפילות. תועבר לסל:'), line(x.drop))),
         d.fixes.merges.map((x) => h('div', null, h('div', { class: 'tiny muted' }, 'הזנה ידנית ושורת בנק של אותה עסקה. ימוזגו לרשומה אחת:'), line(x.manual))),
-        d.fixes.close.map((x) => h('div', { class: 'tiny pv' }, `התחייבות "${x.commitment.name}" שולמה ב-${fmtDate(x.tx.date)}. תסומן כשולמה.`))) : null,
+        d.fixes.close.map((x) => h('div', { class: 'tiny pv pv-any' }, `התחייבות "${x.commitment.name}" שולמה ב-${fmtDate(x.tx.date)}. תסומן כשולמה.`))) : null,
       c.review ? h('details', { class: 'more' }, h('summary', null, 'דורש החלטה שלך'),
         d.review.probable.map((x) => h('div', null, h('div', { class: 'tiny muted' }, x.manual ? 'ייתכן שזו הזנה ידנית של אותה עסקה:' : 'ייתכן שאלה אותה עסקה בתאריכים שונים:'), line(x.a), x.cands.map(line))),
         d.review.pendingStale.map((t) => h('div', null, h('div', { class: 'tiny muted' }, 'עסקה זמנית שקובץ מאוחר יותר לא אישר (אולי בוטלה):'), line(t))),
         d.review.unsurePaid.map((x) => h('div', { class: 'tiny' }, `ייתכן ש"${x.commitment.name}" שולמה. כמה עסקאות מתאימות. אפשר לסמן במסך ההתחייבויות.`)),
-        d.review.overdue.map((e) => h('div', { class: 'tiny pv' }, `${e.label}: מועד החיוב עבר ולא נמצא תשלום. אם שולם, סמן בעדכון היתרה.`)),
+        d.review.overdue.map((e) => h('div', { class: 'tiny pv pv-any' }, `${e.label}: מועד החיוב עבר ולא נמצא תשלום. אם שולם, סמן בעדכון היתרה.`)),
+        d.review.cardGaps.map((g) => h('div', { class: 'tiny pv pv-any' }, `חיוב הכרטיס ב-${fmtDate(g.date)}: ${fmtMoney(g.bill, { decimals: true })} בבנק, ${fmtMoney(g.sum, { decimals: true })} לפי ${g.count} עסקאות. פער ${fmtMoney(g.diff, { decimals: true })}. ייתכן שחסר קובץ אשראי לחלק מהחודש.`)),
         d.review.questions.map((t) => h('div', null, h('div', { class: 'tiny muted' }, 'הוזנה אחרי עדכון היתרה, ולא ידוע אם כבר ירדה. פתח אותה מרשימת העסקאות וסמן:'), line(t))),
         h('p', { class: 'tiny muted' }, 'שום דבר כאן לא משתנה בלי החלטה שלך. אפשר לטפל בכל אחד מהמסך המתאים.')) : null,
       !fixN && !c.review ? h('p', { class: 'small' }, 'לא נמצאו בעיות.') : null,

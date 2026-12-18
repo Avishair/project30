@@ -141,12 +141,12 @@ await test('budget snapshot is not rewritten when defaults change', () => {
   assert.equal(F.budgetFor(s, '2026-12').items.food, 1200);
 });
 
-await test('estimates scenario factor changes projection, known-only does not', () => {
+await test('scenarios: no hidden multiplier without history; known-only does not estimate', () => {
   const s = baseState();
   const a = F.forecast(s, { today: TODAY, horizon: '2027-01-04', includeEstimates: true, scenario: 'optimistic' });
   const b = F.forecast(s, { today: TODAY, horizon: '2027-01-04', includeEstimates: true, scenario: 'conservative' });
   const k = F.forecast(s, { today: TODAY, horizon: '2027-01-04' });
-  assert.ok(a.series.at(-1).balance > b.series.at(-1).balance);
+  assert.equal(a.series.at(-1).balance, b.series.at(-1).balance, 'no history: no invented range');
   assert.ok(k.series.at(-1).balance > a.series.at(-1).balance);
   // linked rent category not double counted: known end = 500 - 2000 = -1500
   assert.equal(k.series.at(-1).balance, -1500);

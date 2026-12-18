@@ -127,6 +127,20 @@ export function quickAdd(existing = null, preset = {}) {
     kindSel.addEventListener('change', drawInBal);
     onMethod = drawInBal;
     drawInBal();
+    // Changing the category of a known merchant: for this merchant always, or only this time?
+    let scope = null;
+    const scopeBox = h('div', { class: 'field', hidden: true });
+    const otherCats = existing && existing.merchant ? new Set(state.transactions.filter((t) => t.id !== existing.id && t.categoryId && normMerchant(t.merchant) === normMerchant(existing.merchant)).map((t) => t.categoryId)) : new Set();
+    const drawScope = () => {
+      const changed = existing && existing.merchant && catSel.value && catSel.value !== existing.categoryId;
+      scopeBox.hidden = !changed;
+      if (!changed) return;
+      if (scope == null && otherCats.size <= 1) scope = 'always';
+      scopeBox.replaceChildren(h('span', null, 'לבית העסק הזה'), seg([['always', 'תמיד'], ['once', 'רק הפעם']], scope, (v) => { scope = v; err.hidden = true; }),
+        otherCats.size > 1 ? h('div', { class: 'tiny muted', style: { margin: '6px 4px 0' } }, 'בבית העסק הזה היו בעבר קטגוריות שונות.') : null);
+    };
+    catSel.addEventListener('change', drawScope);
+    const oneOff = h('input', { type: 'checkbox', checked: !!tx.oneOff });
 
     const err = h('div', { class: 'notice red', role: 'alert', hidden: true, style: { marginBottom: '12px' } });
     const save = async () => {
@@ -140,6 +154,8 @@ export function quickAdd(existing = null, preset = {}) {
         chargeDate: chargeDate.value || null, personalShare: sh,
       };
       if (methodType(state, methodId) !== 'credit') { out.installments = 1; out.chargeDate = null; }
+      if (!scopeBox.hidden && !scope) { err.textContent = 'נא לבחור: תמיד או רק הפעם'; err.hidden = false; return; }
+      out.oneOff = oneOff.checked || undefined;
       if (needsInBal()) {
         if (!inBal) { err.textContent = 'נא לסמן אם הסכום כבר ירד מהחשבון'; err.hidden = false; inBalBox.scrollIntoView({ block: 'center' }); return; }
         out.bankIncluded = inBal === 'yes'; out.inBalAt = Date.now();
@@ -158,7 +174,7 @@ export function quickAdd(existing = null, preset = {}) {
         await store.put('recurring', { id: uid('r'), name: out.merchant || 'הוצאה חוזרת', kind: 'expense', amount: a, day: +out.date.slice(8, 10), everyMonths: 1, startDate: addDays(out.date, 1), methodId, categoryId: out.categoryId, active: true }, { logText: 'נוספה הוצאה חוזרת' });
       }
       api.close();
-      afterSave(saved, existing, suggestedCat, state);
+      afterSave(saved, existing, suggestedCat, state, scope);
     };
     const del = existing ? h('button', { class: 'btn secondary', type: 'button', onclick: async () => {
       api.close(); await store.trash('transactions', existing.id);
@@ -171,7 +187,7 @@ export function quickAdd(existing = null, preset = {}) {
       field('בית עסק / תיאור', merchant), dl,
       h('div', { class: 'field' }, h('span', null, 'קטגוריה'), chipsBox, h('div', { style: { marginTop: '8px' } }, catSel), hint),
       h('div', { class: 'field' }, h('span', null, 'אמצעי תשלום'), methodBox),
-      creditBox, inBalBox,
+      creditBox, inBalBox, scopeBox,
       h('details', { class: 'more', open: existing ? true : null },
         h('summary', null, 'פרטים נוספים'),
         field('תאריך', date),
@@ -179,15 +195,17 @@ export function quickAdd(existing = null, preset = {}) {
         field('החלק האישי שלי (בהוצאה משותפת)', share),
         h('div', { class: 'field' }, h('span', null, 'פיצול בין קטגוריות'), splitBox),
         field('הערה', note),
+        h('label', { class: 'check' }, oneOff, h('span', null, 'הוצאה חד-פעמית (לא תיכנס לחישוב ההרגל)')),
         existing ? null : h('label', { class: 'check' }, recurring, h('span', null, 'זו הוצאה חוזרת (כל חודש)'))),
       h('div', { class: 'btn-row mt' }, h('button', { class: 'btn', type: 'submit' }, 'שמירה'), del));
   });
 }
 
-async function afterSave(saved, existing, suggestedCat, state) {
+async function afterSave(saved, existing, suggestedCat, state, scope = 'always') {
   if (existing) {
+    if (saved.categoryId && saved.categoryId !== existing.categoryId && scope === 'once') { toast('העסקה עודכנה. רק הפעם: בית העסק לא שונה'); return; }
     if (saved.categoryId && saved.categoryId !== existing.categoryId) {
-      const res = await learn([saved]);
+      const res = await learn([saved], { force: true });
       toast(`העסקה עודכנה${res.autoClassified ? ` · ועוד ${res.autoClassified} מאותו בית עסק` : ''}${res.rulesAdded ? ' · נשמר כלל לעתיד' : ''}`, { action: res.autoClassified || res.rulesAdded ? 'ביטול' : null, ms: 7000, onAction: () => res.undo() });
     } else toast('העסקה עודכנה');
     return;

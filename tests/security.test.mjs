@@ -93,7 +93,16 @@ await test('code: no eval / new Function / innerHTML / document.write', () => {
   for (const [f, s] of code) assert.ok(!/\beval\(|new Function\(|\.innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write/.test(s), f);
 });
 await test('code: no third-party hosts (only the Supabase project, set by the user)', () => {
-  for (const [f, s] of code) for (const m of s.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) assert.ok(/(^|\.)supabase\.co$|^www\.w3\.org$/.test(m[1]), `${f}: ${m[1]}`);
+  // Official information links (knowledge cards, spec 8) are links the user opens, never fetched;
+  // they are allowed only in the knowledge and rules files, and only for these official hosts.
+  const official = /(^|\.)(gov\.il|boi\.org\.il|consumerfinance\.gov|investor\.gov|isa\.gov\.il)$/;
+  for (const [f, s] of code) for (const m of s.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) {
+    const ok = /(^|\.)supabase\.co$|^www\.w3\.org$/.test(m[1]) || (/core[\\/](knowledge|rules)\.js$/.test(f) && official.test(m[1]));
+    assert.ok(ok, `${f}: ${m[1]}`);
+  }
+});
+await test('code: official links are never fetched (no fetch/XHR to them)', () => {
+  for (const [f, s] of code) assert.ok(!/fetch\([^)]*(gov\.il|boi\.org|investor\.gov|consumerfinance)/.test(s), f);
 });
 await test('code: no analytics, trackers or AI endpoints', () => {
   for (const [f, s] of code) assert.ok(!/google-analytics|gtag\(|segment\.io|mixpanel|sentry|openai|anthropic\.com|api\.claude/i.test(s), f);

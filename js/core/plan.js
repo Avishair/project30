@@ -9,7 +9,7 @@
 import {
   KINDS, cycleOf, cycleByKey, shiftCycleKey, spendingByCategory, budgetFor, reimbursementPlan, budgetSlices,
   personalAmount, normMerchant, methodType, estimatedBalance, forecast, salaryDates, occurrences, occurrenceKey,
-  nextChargeDate, creditShareByCategory, recurringTouchesBank, currentAnchor, history, habits, median,
+  nextChargeDate, creditShareByCategory, recurringTouchesBank, currentAnchor, history, habits, median, estimateParts, installmentShare,
 } from './finance.js';
 import { addDays, addMonths, diffDays, dayOfWeek } from './dates.js';
 
@@ -69,26 +69,33 @@ export function recommendBudget(state, today, hab = habits(state, today)) {
   const linked = new Set((state.categories || []).filter((c) => c.linkedRecurringId).map((c) => c.id));
   const { items: current } = budgetFor(state, cycleOf(today, state.settings.cycleStartDay).key);
   const rows = [];
+  const nC = (n) => (n === 1 ? 'מחזור מלא אחד' : `${n} מחזורים מלאים`);
   for (const c of state.categories || []) {
     if (!isVariable(c, linked)) continue;
     const hb = hab.byCategory[c.id] || {};
     const care = careOf(c);
     const cur = Number(current[c.id]) || 0;
-    let amount = null, why = '', range = null;
-    if (hb.typical != null && hb.typical > 0) {
+    // base: your habit as it is. amount: the recommendation (the habit, or back towards it after a jump).
+    let amount = null, base = null, why = '', range = hb.range ? [ceil10(hb.range[0]), ceil10(hb.range[1])] : null;
+    if (hb.certainty === 'range') {
+      // No full cycle yet: a range only, never an invented exact budget.
+      amount = cur > 0 ? cur : null; base = amount;
+      why = `אין עדיין מחזור מלא. לפי הנתונים החלקיים: בערך ${fmt(range[0])}-${fmt(range[1])} למחזור.${cur > 0 ? ' נשאר התקציב הנוכחי עד שיהיה מחזור מלא.' : ''}`;
+    } else if (hb.typical != null && hb.typical > 0) {
       const t = hb.typical;
-      if (care === 'protected') { amount = ceil10(t); why = `ההוצאה הטיפוסית שלך (${hb.cycles || 'פחות ממחזור'} מחזורים). קטגוריה מוגנת: לא פחות מזה.`; }
+      base = ceil10(t);
+      if (care === 'protected') { amount = base; why = `ההוצאה הטיפוסית שלך (${nC(hb.cycles)}). קטגוריה מוגנת: לא פחות מזה.`; }
       else if (hb.spike && t > (care === 'quality' ? hb.spike.earlier * 1.1 : hb.spike.earlier)) {
-        // A recent jump above your own habit: back towards it, gently for quality of life.
         amount = ceil10(care === 'quality' ? hb.spike.earlier * 1.1 : hb.spike.earlier);
-        why = `במחזור האחרון ${Math.round(hb.spike.last)} ₪, לעומת כ-${Math.round(hb.spike.earlier)} ₪ לפני כן. מוצע לחזור קרוב להרגל שלך.`;
-      } else { amount = ceil10(t); why = `ההוצאה הטיפוסית שלך (${hb.cycles || 'פחות ממחזור'} מחזורים).`; }
-      if (hb.certainty === 'low' || hb.certainty === 'none') range = hb.range ? [ceil10(hb.range[0]), ceil10(hb.range[1])] : null;
-    } else if (cur > 0) { amount = cur; why = 'אין עדיין היסטוריה. נשאר התקציב הנוכחי.'; }
-    rows.push({ id: c.id, name: c.name, care, current: cur, amount, why, range, certainty: hb.typical ? hb.certainty : 'none', typical: hb.typical ?? null, oneOffs: hb.oneOffs || [], spike: hb.spike || null });
+        why = `במחזור האחרון ${fmt(hb.spike.last)}, לעומת כ-${fmt(hb.spike.earlier)} לפני כן. מוצע לחזור קרוב להרגל שלך.`;
+      } else { amount = base; why = `ההוצאה הטיפוסית שלך (${nC(hb.cycles)}).`; }
+      if (hb.certainty === 'low') why += ' ודאות נמוכה: פחות משלושה מחזורים מלאים.';
+    } else if (cur > 0) { amount = cur; base = cur; why = 'אין עדיין היסטוריה. נשאר התקציב הנוכחי.'; }
+    rows.push({ id: c.id, name: c.name, care, current: cur, amount, base, why, range, certainty: hb.certainty || 'none', typical: hb.typical ?? null, oneOffs: hb.oneOffs || [], unusual: hb.unusual || [], spike: hb.spike || null });
   }
   return rows;
 }
+const fmt = (n) => `${Math.round(n).toLocaleString('he-IL')} ₪`;
 
 // ---------- The plan ----------
 // income - fixed - recommended spending = surplus. While in overdraft: a small buffer for the
@@ -108,11 +115,13 @@ export function buildPlan(state, today, { incomeOverride = null } = {}) {
   if (!known.length) missing.push('היסטוריית הוצאות או תקציב לקטגוריות');
   const fixed = fixedPerCycle(state, hab);
   const spend = r2(known.reduce((a, r) => a + r.amount, 0));
-  const certainty = hab.cycles.length >= 3 ? 'high' : hab.cycles.length >= 2 ? 'medium' : 'low';
+  const certainty = hab.cycles.length >= 3 ? 'high' : 'low';
   if (missing.length) return { status: 'missing', missing, rec, hab, certainty };
   const surplus = r2(inc.amount - fixed.total - spend);
   // The buffer: what one-offs usually cost you per cycle.
-  const oneOffPer = hab.cycles.length ? r2(Object.values(hab.byCategory).reduce((a, x) => a + x.oneOffs.reduce((s, o) => s + o.amount, 0), 0) / hab.cycles.length) : 0;
+  // The buffer for surprises: what unusual purchases usually cost you per cycle; with fewer than
+  // three full cycles there is no basis, so no buffer is invented.
+  const oneOffPer = hab.cycles.length ? r2(Object.values(hab.byCategory).reduce((a, x) => a + [...x.unusual, ...x.oneOffs].reduce((s, o) => s + o.amount, 0), 0) / hab.cycles.length) : 0;
   const balance = eb.balance;
   const econ = economicNow(state, today);
   const cur = currentCycle(state, today, rec, econ, salary);
@@ -127,17 +136,30 @@ export function buildPlan(state, today, { incomeOverride = null } = {}) {
   // Targets per cycle (economic balance at the end of each cycle), and when the overdraft ends.
   const targets = [{ key: cycleOf(today, state.settings.cycleStartDay).key, end: cur.endUnderPlan, current: true }];
   let exit = null;
+  const cyclesTo = (start, step) => { if (step <= 0) return null; let end = start; for (let i = 1; i <= 60; i++) { end += step; if (end >= 0) return i; } return null; };
   if (inOverdraft && reduce > 0) {
     let end = cur.endUnderPlan, key = targets[0].key;
-    for (let i = 1; i <= 36; i++) {
-      end = r2(end + reduce); key = shiftCycleKey(key, 1);
-      if (i <= 6) targets.push({ key, end });
-      if (end >= 0 && !exit) { exit = { key, cycles: i }; if (i > 6) break; }
+    for (let i = 1; i <= 6; i++) { end = r2(end + reduce); key = shiftCycleKey(key, 1); targets.push({ key, end }); }
+    // A range, not a date: from the plan's pace to the pace if spending sits at the high end of your habits.
+    const highSpend = rec.reduce((a, r) => a + (r.range ? Math.max(r.amount || 0, r.range[1]) : (r.amount || 0)), 0);
+    const reduceHigh = r2(inc.amount - fixed.total - highSpend - buffer);
+    const best = cyclesTo(cur.endUnderPlan, reduce), worst = cyclesTo(cur.endUnderPlan, reduceHigh);
+    if (certainty === 'low') exit = { insufficient: true, reason: 'פחות משלושה מחזורים מלאים של נתונים' };
+    else if (best) {
+      const k0 = shiftCycleKey(targets[0].key, best);
+      exit = { key: k0, cycles: best, range: [k0, worst ? shiftCycleKey(targets[0].key, worst) : null], assumptions: 'בהנחה שההכנסה והחיובים הקבועים לא משתנים, ובלי ריבית שאינה ידועה' };
     }
   } else if (!inOverdraft) exit = { key: null, cycles: 0, already: true };
+  // Options to compare: as you live now (habits), with the suggested adjustments, and with your target salary.
+  const options = [];
+  const baseSpend = r2(rec.reduce((a, r) => a + (r.base ?? r.amount ?? 0), 0));
+  options.push({ id: 'base', label: 'לפי ההרגלים', spend: baseSpend, surplus: r2(inc.amount - fixed.total - baseSpend) });
+  if (Math.abs(baseSpend - spend) >= 1) options.push({ id: 'efficient', label: 'עם ההתאמות המוצעות', spend, surplus });
+  const netTarget = Number(state.settings.salary?.netTarget) || 0;
+  if (netTarget > inc.amount && incomeOverride == null) options.push({ id: 'income', label: `בשכר היעד (${fmt(netTarget)} נטו)`, spend, surplus: r2(netTarget - fixed.total - spend), hypothetical: true });
   return {
-    status: 'ok', income: inc, fixed, rec, noData, spend, surplus, buffer, reduce, save, gap: surplus < 0 ? r2(-surplus) : 0,
-    inOverdraft, balance, econ, current: cur, targets, exit, certainty, hab, salary, oneOffPer,
+    status: 'ok', income: inc, fixed, rec, noData, spend, surplus, buffer, reduce, save, gap: r2(Math.max(0, ceil10(oneOffPer) - surplus)), irregular: ceil10(oneOffPer),
+    inOverdraft, balance, econ, current: cur, targets, exit, certainty, hab, salary, oneOffPer, options,
     limit: Number(state.settings.overdraftLimit) || 0,
   };
 }
@@ -156,7 +178,7 @@ export function economicNow(state, today) {
     if (!cd || cd < today) continue;
     if (tx.installments > 1 && !tx.installmentNo) {
       const n = Math.max(1, Number(tx.installments));
-      for (let i = 0; i < n; i++) { const d = addMonths(cd, i); if (d >= today) unbilled += sign * tx.amount / n; }
+      for (let i = 0; i < n; i++) { const d = addMonths(cd, i); if (d >= today) unbilled += sign * installmentShare(tx.amount, n, i); }
     } else unbilled += sign * tx.amount;
   }
   return { bank: eb.balance, unbilled: r2(unbilled), economic: r2(eb.balance + unbilled) };
@@ -183,17 +205,42 @@ function currentCycle(state, today, rec, econ, salary) {
   return { cycle: cyc, recLeft, knownNet: r2(knownNet), endUnderPlan, horizon };
 }
 
-// ---------- How much can really be spent until the salary ----------
-// The smallest of: what is left in this cycle's budget; what the plan allows (so the cycle ends at
-// its target); and what keeps the bank balance above the overdraft limit on every single day.
-// The answer says which of the three set the number.
-export function spendingCapacity(state, today, plan = buildPlan(state, today)) {
+// ---------- How much can really be spent until the salary (spec 4.2) ----------
+// The pure rule, in whole agorot. series: [{ date, base }] = B_base(t), the bank balance each day with
+// everything already known or essential taken off once. floor: F(t). T/target: the end-of-cycle target.
+// H = min over days of (B_base(t) - F(t)), and B_base(T) - target(T). G = flexible budget left.
+// U = max(0, min(G, H)); if H < 0 the gap is shown, never hidden behind a zero. Missing input: null.
+export function computeU({ series, floor, T = null, target = null, G }) {
+  if (!series || !series.length || floor == null || G == null) return { U: null, H: null, gap: null, binding: null };
+  let H = Infinity, binding = null;
+  for (const p of series) {
+    const f = typeof floor === 'function' ? floor(p.date) : floor;
+    const room = p.base - f;
+    if (room < H) { H = room; binding = { kind: 'floor', date: p.date }; }
+  }
+  if (T != null && target != null) {
+    const pt = series.find((p) => p.date === T);
+    if (pt && pt.base - target < H) { H = pt.base - target; binding = { kind: 'target', date: T }; }
+  }
+  const U = Math.max(0, Math.min(G, H));
+  if (G <= H && G >= 0) binding = { kind: 'budget', date: null };
+  return { U, H, gap: H < 0 ? -H : 0, binding };
+}
+
+const toC = (x) => Math.round(Number(x) * 100);
+const fromC = (c) => c / 100;
+export const STALE_HOURS = 72;
+
+// The real-data version: builds B_base, F, T, target and G from the app's data, says what was
+// included and what is missing, and refuses to give a number when it cannot be trusted.
+export function spendingCapacity(state, today, plan = buildPlan(state, today), { now = Date.now() } = {}) {
+  const tz = state.settings.timezone;
   const sd = state.settings.cycleStartDay;
   const cyc = cycleOf(today, sd);
   const linked = new Set((state.categories || []).filter((c) => c.linkedRecurringId).map((c) => c.id));
   const { items, rollover } = budgetFor(state, cyc.key);
+  const approved = state.settings.plan && (state.settings.plan.keys || []).includes(cyc.key) ? state.settings.plan : null;
   const spent = spendingByCategory(state, cyc.key);
-  // No budget set for a category: the recommended one stands in (marked), so you never have to build one.
   const recMap = new Map((plan.rec || []).map((r) => [r.id, r.amount]));
   const rows = (state.categories || []).filter((c) => isVariable(c, linked)).map((c) => {
     const own = Number(items[c.id]) || 0;
@@ -201,46 +248,82 @@ export function spendingCapacity(state, today, plan = buildPlan(state, today)) {
     const planned = r2(base + (Number(rollover[c.id]) || 0));
     return { id: c.id, name: c.name, care: careOf(c), planned, fromRec: !(own > 0) && base > 0, spent: spent[c.id] || 0, left: r2(Math.max(0, planned - (spent[c.id] || 0))) };
   });
-  const budgetLeft = r2(rows.reduce((a, r) => a + r.left, 0));
-  const essentialsLeft = r2(rows.filter((r) => r.care === 'protected').reduce((a, r) => a + r.left, 0));
-  const missing = [];
+  const flex = rows.filter((r) => r.care !== 'protected');
+  const budgetLeft = r2(flex.reduce((a, r) => a + r.left, 0));
+  const missing = [], blockers = [];
   const eb = estimatedBalance(state, today);
   if (!eb) missing.push('יתרת עו״ש');
   const [salary] = salaryDates(state, today, 1);
   if (!salary) missing.push('מועד משכורת');
-  if (!rows.some((r) => r.planned > 0)) missing.push('תקציב לקטגוריות');
-  if (missing.length) return { status: 'missing', missing, budgetLeft, essentialsLeft, rows };
-  const horizon = addDays(salary, -1);
-  const days = Math.max(1, diffDays(today, horizon) + 1);
-  // Liquidity: known charges only, then the spending spread evenly; the part usually paid by card
-  // reaches the bank on the card's charge day (if that is before the salary).
-  const fc = forecast(state, { today, horizon });
-  const limit = Number(state.settings.overdraftLimit) || 0;
-  const chargeDay = Number(state.settings.creditChargeDay) || null;
-  const share = chargeDay ? creditShareByCategory(state, today) : {};
-  let w = 0, ws = 0;
-  for (const r of rows) { w += r.left; ws += r.left * (share[r.id] || 0); }
-  const s = w > 0 ? ws / w : 0;
-  let liquidity = Infinity, lowDay = null;
-  for (let j = 0; j < fc.series.length; j++) {
-    const d = fc.series[j].date;
-    let cardDays = 0;
-    if (chargeDay) for (let i = 0; i <= j && i < days; i++) if (nextChargeDate(addDays(today, i), chargeDay) <= d) cardDays++;
-    const frac = ((1 - s) * (j + 1) + s * cardDays) / days;
-    if (frac <= 0) continue;
-    const room = (fc.series[j].balance + limit) / frac;
-    if (room < liquidity) { liquidity = room; lowDay = d; }
+  if (!rows.some((r) => r.planned > 0)) missing.push('תקציב או היסטוריית הוצאות');
+  // Fresh enough? A balance older than 72 hours, or unresolved material doubts, stop the number.
+  let ageHours = null;
+  if (eb) {
+    const a = eb.anchor;
+    const when = a.asOf ? Date.parse(`${a.asOf}T${a.asOfTime || '23:59'}:00+02:00`) : a.at;
+    ageHours = Math.max(0, (now - when) / 3600000);
+    if (ageHours > STALE_HOURS) blockers.push({ code: 'stale', text: `היתרה האחרונה מלפני ${Math.round(ageHours / 24)} ימים`, action: 'ייבוא קובץ עדכני מהבנק' });
   }
-  liquidity = Number.isFinite(liquidity) ? r2(Math.max(0, liquidity)) : budgetLeft;
-  const planRoom = plan.status === 'ok' && plan.current.endUnderPlan != null ? r2(Math.max(0, plan.current.recLeft)) : null;
-  const options = [['budget', budgetLeft], ['cash', liquidity]];
-  if (planRoom != null) options.push(['plan', planRoom]);
-  options.sort((a, b) => a[1] - b[1]);
-  const [limitBy, amount] = options[0];
+  const doubtful = (state.transactions || []).filter((t) => !t.trashedAt && t.needsReview && (t.possibleDupOf || []).length);
+  const doubtSum = r2(doubtful.reduce((a, t) => a + t.amount, 0));
+  if (doubtSum >= 100) blockers.push({ code: 'dupes', text: `${doubtful.length} עסקאות שאולי כפולות, בסך ${doubtSum} ₪`, action: 'בדיקת החריגים' });
+  const base = { status: missing.length ? 'missing' : blockers.length ? 'blocked' : 'ok', missing, blockers, budgetLeft, rows, approved: !!approved, ageHours };
+  if (missing.length) return { ...base, amount: null };
+  // ---- B_base(t), in agorot ----
+  const T = addDays(salary, -1);
+  const fc = forecast(state, { today, horizon: T });
+  const events = [];
+  if (!fc.unknown) for (const e of fc.events) if (e.kind === 'known') events.push({ date: e.date, cents: toC(e.amount), label: e.label, source: e.source, type: 'known' });
+  // Essentials still to come (protected categories), once, by your pace; the card part on the charge day.
+  const prot = new Set(rows.filter((r) => r.care === 'protected').map((r) => r.id));
+  const essentials = [];
+  let essentialsLaterCard = 0;
+  for (const part of estimateParts(state, today, T, 'realistic')) {
+    if (!prot.has(part.categoryId)) continue;
+    let now = 0, card = 0;
+    for (const d of part.days) {
+      if (d.now) events.push({ date: d.date, cents: -d.now, type: 'essential', categoryId: part.categoryId });
+      now += d.now;
+      if (d.card) { if (d.chargeDate <= T) { events.push({ date: d.chargeDate, cents: -d.card, type: 'essential', categoryId: part.categoryId }); card += d.card; } else essentialsLaterCard += d.card; }
+    }
+    essentials.push({ id: part.categoryId, name: part.name, cents: now + card, byHabit: part.byHabit, certainty: part.certainty });
+  }
+  let bal = toC(eb.balance);
+  const series = [];
+  const byDay = new Map();
+  for (const e of events) byDay.set(e.date, (byDay.get(e.date) || 0) + e.cents);
+  for (let d = today; d <= T; d = addDays(d, 1)) { bal += byDay.get(d) || 0; series.push({ date: d, base: bal }); }
+  // ---- F(t): never below the bank's verified limit ----
+  const limit = Number(state.settings.overdraftLimit) || 0;
+  const floor = -toC(limit);
+  // ---- target(T): the approved plan's end-of-cycle target (economic balance) ----
+  let targetBank = null, targetEcon = null;
+  const tg = approved ? (approved.targets || []).find((x) => x.key === cyc.key) : null;
+  if (tg && tg.end != null) {
+    targetEcon = toC(tg.end);
+    // economic = bank - card purchases charged after T
+    let laterCard = essentialsLaterCard;
+    for (const tx of state.transactions || []) {
+      if (tx.trashedAt || !(tx.viaCard || methodType(state, tx.methodId) === 'credit')) continue;
+      const cd = tx.chargeDate || (state.settings.creditChargeDay ? nextChargeDate(tx.date, Number(state.settings.creditChargeDay)) : null);
+      if (cd && cd > T && tx.date <= T && KINDS[tx.kind]?.budget === 1) laterCard += toC(tx.amount);
+    }
+    targetBank = targetEcon + laterCard;
+  }
+  const G = toC(budgetLeft);
+  const r = computeU({ series, floor, T, target: targetBank, G });
+  const minBase = series.reduce((m, p) => Math.min(m, p.base), Infinity);
+  const essentialsCents = essentials.reduce((a, x) => a + x.cents, 0);
   return {
-    status: 'ok', amount: r2(amount), limitBy, budgetLeft, planRoom, liquidity, lowDay, essentialsLeft,
-    flexible: r2(Math.max(0, amount - essentialsLeft)), essentialsShort: amount < essentialsLeft ? r2(essentialsLeft - amount) : 0,
-    rows, salary, days, limit, cardShare: s,
+    ...base,
+    amount: base.status === 'ok' ? fromC(r.U) : null, estimate: fromC(r.U),
+    H: fromC(r.H), gap: fromC(r.gap), binding: r.binding, G: fromC(G), limitBy: r.binding?.kind || 'budget',
+    series: series.map((p) => ({ date: p.date, base: fromC(p.base) })), events: events.map((e) => ({ ...e, amount: fromC(e.cents) })),
+    floor: fromC(floor), limit, T, salary, targetEcon: targetEcon == null ? null : fromC(targetEcon), targetBank: targetBank == null ? null : fromC(targetBank),
+    essentials: essentials.map((x) => ({ ...x, amount: fromC(x.cents) })), essentialsTotal: fromC(essentialsCents),
+    usesOverdraft: minBase < 0 ? fromC(minBase) : null, now: fromC(toC(eb.balance)),
+    // kept for older callers
+    budgetLeftAll: r2(rows.reduce((a, x) => a + x.left, 0)), essentialsShort: fromC(r.gap), lowDay: r.binding?.date || null,
   };
 }
 

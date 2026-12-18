@@ -107,12 +107,24 @@ export function diagnose(state, today) {
     }
   }
 
+  // 7. The card's monthly charge in the bank against the card purchases that make it up (spec 2.4).
+  const cardGaps = [];
+  const cardTx = txs.filter((t) => t.viaCard || methodType(t.methodId) === 'credit');
+  for (const bill of txs.filter((t) => t.kind === 'card_bill')) {
+    const d = bill.postDate || bill.date;
+    const parts = cardTx.filter((t) => t.chargeDate && Math.abs(diffDays(t.chargeDate, d)) <= 3);
+    if (!parts.length) continue; // that card's file was not imported for this month: nothing to compare
+    const sum = parts.reduce((a, t) => a + (KINDS[t.kind]?.budget === -1 || KINDS[t.kind]?.bank === 1 ? -t.amount : t.amount), 0);
+    const diff = Math.round((bill.amount - sum) * 100) / 100;
+    if (Math.abs(diff) >= 1) cardGaps.push({ date: d, bill: bill.amount, sum: Math.round(sum * 100) / 100, diff, count: parts.length });
+  }
+
   return {
     fixes: { dupes, merges, close: paid.close },
-    review: { probable, pendingStale, unsurePaid: paid.unsure, overdue, questions },
+    review: { probable, pendingStale, unsurePaid: paid.unsure, overdue, questions, cardGaps },
     counts: {
       dupes: dupes.length, merges: merges.length, close: paid.close.length,
-      review: probable.length + pendingStale.length + paid.unsure.length + overdue.length + questions.length,
+      review: probable.length + pendingStale.length + paid.unsure.length + overdue.length + questions.length + cardGaps.length,
     },
   };
 }

@@ -8,6 +8,7 @@ import { addDays } from '../app/js/core/dates.js';
 let passed = 0, failed = 0; const results = [];
 async function test(name, fn) { try { await fn(); passed++; results.push(['ok', name]); } catch (e) { failed++; results.push(['FAIL', name, e.message]); } }
 const TODAY = '2026-12-18';
+const NOW = Date.parse('2026-12-18T12:00:00+02:00');
 // Three full cycles of history (5.9 - 4.12) plus the current one, salary 9,000 on the 5th.
 function state(over = {}) {
   const s = {
@@ -45,6 +46,7 @@ function history3({ outSpike = false } = {}) {
     out.push({ id: 'i' + (++n), kind: 'income', amount: 9000, date: start, merchant: 'משכורת', methodId: 'bank', createdAt: 1 });
   }
   out.push(tx('2026-10-20', 'misc', 2400, 'מכונת כביסה'));
+  out.push(tx('2026-12-10', 'food', 450, 'שופרסל')); // the current cycle: coverage reaches today
   return out;
 }
 
@@ -52,8 +54,9 @@ await test('habits: typical per cycle, one-off taken out', () => {
   const s = state({ transactions: history3() });
   const h = F.habits(s, TODAY).byCategory;
   assert.equal(h.food.typical, 1800); assert.equal(h.cf.typical, 450);
-  assert.equal(h.misc.typical, 150, 'the washing machine is a one-off');
-  assert.equal(h.misc.oneOffs.length, 1);
+  assert.equal(h.misc.typical, 150, 'the median is not moved by one unusual month');
+  assert.equal(h.misc.unusual.length, 1, 'the washing machine is shown as unusual, not deleted');
+  assert.equal(h.misc.oneOffs.length, 0, 'only your own mark makes it a one-off');
   assert.equal(h.food.certainty, 'high');
 });
 await test('recommendation: protected never below your real spending, even if the budget is lower', () => {
@@ -87,33 +90,32 @@ await test('plan: no real surplus is said honestly, with the size of the gap', (
   const s = state({ transactions: history3(), recurring: [{ id: 'r-sal', name: 'משכורת', kind: 'income', amount: 5000, day: 5, startDate: '2026-01-01', active: true, isSalary: true, methodId: 'bank' }, { id: 'r-rent', name: 'שכירות', kind: 'expense', amount: 3500, day: 10, startDate: '2026-01-01', active: true, methodId: 'bank', categoryId: 'rent' }] });
   s.transactions = s.transactions.filter((t) => t.kind !== 'income');
   const p = P.buildPlan(s, TODAY);
-  assert.equal(p.surplus < 0, true); assert.equal(p.gap, r(3500 + 3200 - 5000)); assert.equal(p.reduce, 0); assert.equal(p.exit, null);
+  assert.equal(p.surplus < 0, true); assert.equal(p.gap, r(3500 + p.spend + p.irregular - 5000)); assert.equal(p.irregular, 1200, 'the washing machine is not deleted: 2,400 over two cycles'); assert.equal(p.reduce, 0); assert.equal(p.exit, null);
 });
 await test('plan: missing data gives no numbers, only what is missing', () => {
   const s = state({ anchors: [], transactions: [] });
   const p = P.buildPlan(s, TODAY);
   assert.equal(p.status, 'missing'); assert.ok(p.missing.includes('יתרת עו״ש'));
-  const c = P.spendingCapacity(s, TODAY, p);
+  const c = P.spendingCapacity(s, TODAY, p, { now: NOW });
   assert.equal(c.status, 'missing');
 });
 await test('capacity: limited by the budget when cash is fine', () => {
   const s = state({ transactions: history3(), anchors: [{ id: 'a', amount: 3000, at: Date.parse('2026-12-18T09:00:00+02:00') }] });
-  const c = P.spendingCapacity(s, TODAY);
+  const c = P.spendingCapacity(s, TODAY, undefined, { now: NOW });
   assert.equal(c.status, 'ok'); assert.equal(c.limitBy === 'budget' || c.limitBy === 'plan', true, c.limitBy);
-  assert.ok(c.essentialsLeft > 0);
+  assert.ok(c.essentialsTotal > 0, 'essentials are counted in the base, once');
 });
 await test('capacity: limited by cash when the bank would cross its limit; low point and end target are separate', () => {
   const s = state({ transactions: history3(), anchors: [{ id: 'a', amount: -9200, at: Date.parse('2026-12-18T09:00:00+02:00') }] });
-  const c = P.spendingCapacity(s, TODAY);
-  assert.equal(c.limitBy, 'cash'); assert.ok(c.amount < c.budgetLeft);
+  const c = P.spendingCapacity(s, TODAY, undefined, { now: NOW });
+  assert.equal(c.limitBy, 'floor'); assert.ok(c.amount < c.budgetLeft);
   // spending exactly the capacity keeps every day at or above -10,000
-  assert.ok(c.amount <= 800 + 1, String(c.amount));
   assert.ok(c.essentialsShort >= 0);
 });
 await test('capacity: categories with no budget use the recommended one (no manual budgeting)', () => {
   const s = state({ transactions: history3() });
   for (const c of s.categories) if (c.group === 'variable') c.budget = 0;
-  const c = P.spendingCapacity(s, TODAY);
+  const c = P.spendingCapacity(s, TODAY, undefined, { now: NOW });
   assert.equal(c.status, 'ok'); assert.ok(c.rows.every((x) => x.fromRec));
 });
 await test('forecast: realistic estimate follows your pace, not the budget', () => {

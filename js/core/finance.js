@@ -446,25 +446,48 @@ export const median = (a) => { if (!a.length) return null; const s = a.slice().s
 // ---------- History ----------
 // Completed cycles with data, newest first. A cycle that started before your data did is
 // used only if at least half of it is covered, scaled to a full cycle.
+// Completed cycles that are fully covered by every payment source you import (bank file and card
+// file): a cycle the card file does not cover is not a full cycle, even if the bank file does.
+// Partial cycles are never stretched into a full one (spec 5.1).
+export function coverage(state) {
+  const groups = { bank: [], card: [] };
+  for (const t of state.transactions || []) {
+    if (t.trashedAt) continue;
+    const mt = methodType(state, t.methodId);
+    const g = t.viaCard || mt === 'credit' ? 'card' : mt === 'bank' || mt === 'debit' ? 'bank' : null;
+    if (g) groups[g].push(t.date);
+  }
+  // A source's coverage also comes from the imports' own date ranges.
+  for (const im of state.settings.imports || []) {
+    const g = im.source === 'credit' ? 'card' : im.source === 'bank' ? 'bank' : null;
+    if (g && im.from) groups[g].push(im.from, im.to);
+  }
+  const out = {};
+  for (const [g, ds] of Object.entries(groups)) if (ds.length) { ds.sort(); out[g] = { from: ds[0], to: ds[ds.length - 1] }; }
+  const present = Object.values(out);
+  if (!present.length) return { from: null, to: null, sources: out };
+  return { from: present.reduce((m, x) => (x.from > m ? x.from : m), present[0].from), to: present.reduce((m, x) => (x.to < m ? x.to : m), present[0].to), sources: out };
+}
+
 export function history(state, today, max = 6) {
   const sd = state.settings.cycleStartDay;
-  const txs = (state.transactions || []).filter((t) => !t.trashedAt && KINDS[t.kind]?.budget === 1);
-  if (!txs.length) return { cycles: [], dataStart: null };
-  const dataStart = txs.reduce((m, t) => (t.date < m ? t.date : m), txs[0].date);
+  const cov = coverage(state);
   const cur = cycleOf(today, sd);
+  if (!cov.from) return { cycles: [], dataStart: null, current: cur, currentDays: 0, coverage: cov, partialDays: 0 };
   const cycles = [];
   for (let i = 1; i <= 24 && cycles.length < max; i++) {
     const c = cycleByKey(shiftCycleKey(cur.key, -i), sd);
-    if (c.end < dataStart) break;
-    const covered = diffDays(c.start < dataStart ? dataStart : c.start, c.end) + 1;
-    const share = covered / c.days;
-    if (share < 0.5) continue;
-    cycles.push({ ...c, scale: 1 / share, partial: share < 1 });
+    if (c.end < cov.from) break;
+    if (c.start >= cov.from && c.end <= cov.to) cycles.push({ ...c, scale: 1, partial: false });
   }
-  return { cycles, dataStart, current: cur, currentDays: diffDays(cur.start < dataStart ? dataStart : cur.start, today) + 1 };
+  const covStart = cov.from > cur.start ? cov.from : cur.start;
+  return { cycles, dataStart: cov.from, current: cur, currentDays: diffDays(covStart, today) + 1, coverage: cov,
+    partialDays: cycles.length ? 0 : Math.max(0, diffDays(cov.from, today) + 1) };
 }
 
-// Per category: typical spending per cycle (one-off spikes taken out), its range, trend and certainty.
+// Per category: typical spending per full cycle (the median, so one unusual month does not drive it,
+// and nothing is deleted because it looks unusual), its range, trend and certainty.
+// A purchase is left out of the habit only if you marked it as one-off yourself.
 export function habits(state, today) {
   const H = history(state, today);
   const sd = state.settings.cycleStartDay;
@@ -472,44 +495,72 @@ export function habits(state, today) {
   const byCat = new Map();
   const add = (cat, cyc, s, t) => { if (!byCat.has(cat)) byCat.set(cat, { slices: [] }); byCat.get(cat).slices.push({ cyc, amount: s.amount, tx: t }); };
   const keys = new Set(H.cycles.map((c) => c.key));
+  const allSlices = new Map();
   for (const t of state.transactions || []) {
     if (t.trashedAt) continue;
-    for (const s of budgetSlices(t, sd, settled[t.id] || 0)) if (keys.has(s.cycleKey) || s.cycleKey === H.current?.key) add(s.categoryId, s.cycleKey, s, t);
+    for (const s of budgetSlices(t, sd, settled[t.id] || 0)) {
+      if (keys.has(s.cycleKey) || s.cycleKey === H.current?.key) add(s.categoryId, s.cycleKey, s, t);
+      if (!allSlices.has(s.categoryId)) allSlices.set(s.categoryId, []);
+      allSlices.get(s.categoryId).push({ date: s.date, amount: s.amount, tx: t });
+    }
   }
+  const span = H.coverage?.from ? diffDays(H.coverage.from, today) + 1 : 0;
   const out = {};
   for (const c of state.categories || []) {
     if (c.archived) continue;
     const sl = byCat.get(c.id)?.slices || [];
     const past = sl.filter((x) => x.cyc !== H.current?.key);
-    // One-off: much bigger than this category's usual purchase, from a place you do not return to.
     const amts = past.map((x) => x.amount).filter((a) => a > 0);
     const usual = median(amts) || 0;
     const seen = new Map();
     for (const x of past) { const m = normMerchant(x.tx.merchant); seen.set(m, (seen.get(m) || new Set()).add(x.cyc)); }
-    const oneOffs = past.filter((x) => x.amount > Math.max(3 * usual, 200) && (seen.get(normMerchant(x.tx.merchant))?.size || 0) <= 1 && amts.length >= 4);
-    const oneIds = new Set(oneOffs.map((x) => x.tx.id));
-    const totals = H.cycles.map((cy) => r2(past.filter((x) => x.cyc === cy.key && !oneIds.has(x.tx.id)).reduce((a, x) => a + x.amount, 0) * cy.scale));
-    const full = H.cycles.filter((cy) => !cy.partial).length;
+    // Unusual purchases are shown (rule R11), not removed. Only your own "one-off" mark removes one.
+    const once = (x) => (seen.get(normMerchant(x.tx.merchant))?.size || 0) <= 1;
+    const cycTotal = (k) => past.filter((y) => y.cyc === k).reduce((a, y) => a + y.amount, 0);
+    const unusual = past.filter((x) => once(x) && (
+      // a category with a habit: far above the usual purchase
+      (amts.length >= 4 && x.amount > Math.max(3 * usual, 200))
+      // a sparse category: one big purchase, with the other full cycles at under a quarter of it
+      || (amts.length < 4 && x.amount >= 500 && H.cycles.length >= 2 && H.cycles.every((cy) => cy.key === x.cyc || cycTotal(cy.key) < x.amount * 0.25))));
+    const marked = past.filter((x) => x.tx.oneOff);
+    const markedIds = new Set(marked.map((x) => x.tx.id));
+    // Unusual purchases are not deleted: they move from the habit to "irregular expenses", which the
+    // plan still allocates for (as an average per cycle). Your own one-off mark does the same.
+    const unusualIds = new Set(unusual.map((x) => x.tx.id));
+    const totals = H.cycles.map((cy) => r2(past.filter((x) => x.cyc === cy.key && !markedIds.has(x.tx.id) && !unusualIds.has(x.tx.id)).reduce((a, x) => a + x.amount, 0)));
     const n = H.cycles.length;
     let typical = n ? median(totals) : null;
-    let certainty = n >= 3 && full >= 2 ? 'high' : n >= 2 ? 'medium' : n === 1 ? 'low' : 'none';
-    // No completed cycle yet: the current one, if it already has two weeks of data.
-    const curSpent = r2(sl.filter((x) => x.cyc === H.current?.key).reduce((a, x) => a + x.amount, 0));
-    if (!n && H.currentDays >= 14 && curSpent > 0) { typical = r2((curSpent / H.currentDays) * H.current.days); certainty = 'low'; }
-    const range = n ? [Math.min(...totals), Math.max(...totals)] : typical != null ? [r2(typical * 0.75), r2(typical * 1.25)] : null;
-    // Trend: the last completed cycle against the ones before it.
+    let certainty = n >= 3 ? 'high' : n >= 1 ? 'low' : 'none';
+    let range = n ? [Math.min(...totals), Math.max(...totals)] : null;
+    // No full cycle yet: a first range from the partial data (at least two weeks), never one exact number.
+    if (!n && span >= 14) {
+      const recent = (allSlices.get(c.id) || []).filter((x) => x.date >= H.coverage.from && x.date <= today && !x.tx.oneOff);
+      const sum = recent.reduce((a, x) => a + x.amount, 0);
+      if (sum > 0) { const perCycle = (sum / span) * H.current.days; range = [r2(perCycle * 0.8), r2(perCycle * 1.2)]; typical = r2(perCycle); certainty = 'range'; }
+    }
+    // Trend only with three or more full cycles.
     let spike = null;
     if (n >= 3) {
       const earlier = median(totals.slice(1));
       if (earlier > 50 && totals[0] > earlier * 1.25) spike = { last: totals[0], earlier: r2(earlier) };
     }
-    // When in the week you usually spend (for spreading the forecast).
+    // A weekly pattern only after several repeating weeks.
     const wd = [0, 0, 0, 0, 0, 0, 0];
-    for (const x of past) if (!oneIds.has(x.tx.id) && x.amount > 0) wd[dayOfWeek(x.tx.date)] += x.amount;
+    for (const x of past) if (!markedIds.has(x.tx.id) && x.amount > 0) wd[dayOfWeek(x.tx.date)] += x.amount;
     const wsum = wd.reduce((a, b) => a + b, 0);
-    out[c.id] = { typical: typical == null ? null : r2(typical), totals, range, certainty, cycles: n, oneOffs: oneOffs.map((x) => ({ id: x.tx.id, date: x.tx.date, merchant: x.tx.merchant, amount: x.amount })), spike, weekday: past.length >= 20 && wsum > 0 ? wd.map((v) => v / wsum) : null, spentNow: curSpent };
+    const curSpent = r2(sl.filter((x) => x.cyc === H.current?.key).reduce((a, x) => a + x.amount, 0));
+    out[c.id] = { typical: typical == null ? null : r2(typical), totals, range, certainty, cycles: n,
+      oneOffs: marked.map((x) => ({ id: x.tx.id, date: x.tx.date, merchant: x.tx.merchant, amount: x.amount })),
+      unusual: unusual.map((x) => ({ id: x.tx.id, date: x.tx.date, merchant: x.tx.merchant, amount: x.amount })),
+      spike, weekday: span >= 42 && past.length >= 20 && wsum > 0 ? wd.map((v) => v / wsum) : null, spentNow: curSpent };
   }
   return { ...H, byCategory: out };
+}
+
+// One installment in whole agorot: 1,000 / 3 = 333.33, 333.33, 333.34 (the last takes the rest).
+export function installmentShare(amount, n, i) {
+  const c = Math.round(Number(amount) * 100), per = Math.floor(c / n);
+  return (i === n - 1 ? c - per * (n - 1) : per) / 100;
 }
 
 // ---------- Forecast ----------
@@ -535,9 +586,9 @@ export function creditShareByCategory(state, today) {
   return out;
 }
 export const SCENARIOS = {
-  optimistic: { label: 'אופטימי', factor: 0.85 },
+  optimistic: { label: 'הקצה הנמוך של ההרגלים', factor: 1 },
   realistic: { label: 'ריאלי', factor: 1 },
-  conservative: { label: 'שמרני', factor: 1.15 },
+  conservative: { label: 'הקצה הגבוה של ההרגלים', factor: 1 },
 };
 
 export function forecast(state, { today, horizon, scenario = 'realistic', includeEstimates = false, extra = [] }) {
@@ -593,7 +644,7 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
       if (tx.installments > 1 && !tx.installmentNo) {
         // manual installment purchase: one charge per month
         const n = Math.max(1, Number(tx.installments));
-        for (let i = 0; i < n; i++) { const d = addMonths(cd, i); if (d <= horizon) byDate[d] = (byDate[d] || 0) + sign * tx.amount / n; }
+        for (let i = 0; i < n; i++) { const d = addMonths(cd, i); if (d <= horizon) byDate[d] = (byDate[d] || 0) + sign * installmentShare(tx.amount, n, i); }
       } else byDate[cd] = (byDate[cd] || 0) + sign * tx.amount;
     }
     for (const [d, a] of Object.entries(byDate)) if (Math.abs(a) >= 0.01) events.push({ date: d, amount: r2(a), label: 'חיוב כרטיס אשראי צפוי (עסקאות שנרשמו)', source: 'card', kind: 'known', note: 'לפי עסקאות האשראי שכבר רשומות' });
@@ -711,11 +762,13 @@ export function estimateParts(state, today, horizon, scenario = 'realistic') {
       const hb = hab[c.id];
       // Fixed categories with no fixed charge behind them follow their budget; variable ones your pace.
       const byHabit = c.group !== 'fixed' && hb && hb.typical != null && hb.certainty !== 'none';
-      // Total expected for the rest of this cycle.
-      const total = byHabit ? (hb.typical / cyc.days) * daysLeft
+      // Total expected for the rest of this cycle. Scenarios use your own range, not a hidden multiplier:
+      // conservative = the high end of what you really spent, optimistic = the low end.
+      const perCycle = byHabit ? (scenario === 'conservative' && hb.range ? hb.range[1] : scenario === 'optimistic' && hb.range ? hb.range[0] : hb.typical) : null;
+      const total = byHabit ? (perCycle / cyc.days) * daysLeft
         : Math.max(0, ((items[c.id] || 0) + (rollover[c.id] || 0)) - (spent[c.id] || 0));
       if (total <= 0) continue;
-      const amount = Math.round(total * factor * 100);
+      const amount = Math.round(total * 100);
       // Spread over the days left, by your weekday pattern when known; whole agorot that add up.
       const days = [];
       for (let d = from; d <= cyc.end; d = addDays(d, 1)) days.push(d);

@@ -6,14 +6,14 @@ import { addDays } from '../core/dates.js';
 import { h, openSheet, fmtMoney, fmtDate } from '../ui.js';
 import { S, today } from './common.js';
 
-const SRC = { bank: 'מהבנק', calc: 'מחושב', known: 'ידוע', forecast: 'תחזית' };
+const SRC = { bank: 'מהבנק', calc: 'מחושב', known: 'ידוע', forecast: 'תחזית', estimate: 'משוער', missing: 'חסר' };
 export const srcTag = (k) => h('span', { class: `src src-${k}` }, SRC[k]);
 
 const M = (v, opts) => h('span', { class: 'money' }, h('bdi', null, fmtMoney(v, opts)));
 const line = (label, value, sub) => h('div', { class: 'xrow' },
   h('div', { class: 'grow' }, h('div', { class: 'xrow-t pv' }, label), sub ? h('div', { class: 'fin-meta2' }, sub) : null),
-  h('div', { class: 'xrow-v' }, M(value)));
-const total = (label, value, tag) => h('div', { class: 'xrow xtotal' }, h('div', { class: 'grow' }, label, ' ', tag), h('div', { class: 'xrow-v' }, M(value)));
+  h('div', { class: 'xrow-v' }, M(value, { decimals: true })));
+const total = (label, value, tag) => h('div', { class: 'xrow xtotal' }, h('div', { class: 'grow' }, label, ' ', tag), h('div', { class: 'xrow-v' }, M(value, { decimals: true })));
 const section = (title, tag, ...kids) => h('section', { class: 'xsec' }, h('h3', { class: 'xsec-t' }, title, ' ', tag), ...kids);
 
 const WHY = {
@@ -44,14 +44,21 @@ export function openExplain() {
   openSheet('איך חושב הסכום', () => h('div', { class: 'explain' },
     h('p', { class: 'muted small', style: { marginTop: 0 } }, `מהיום עד יום לפני המשכורת (${fmtDate(horizon)}). כל שורה מסומנת: מהבנק, מחושב, ידוע או תחזית.`),
 
-    cap.status === 'ok' ? section('אפשר להוציא עד המשכורת', srcTag('calc'),
-      h('p', { class: 'fin-meta2', style: { marginTop: 0 } }, 'הנמוך מבין שלושה. הנמוך קובע:'),
-      line(`יתרת התקציב במחזור${cap.rows.some((r) => r.fromRec) ? ' (חלק לפי התקציב המומלץ)' : ''}`, cap.budgetLeft, cap.rows.filter((r) => r.left > 0).map((r) => `${r.name} ${fmtMoney(r.left)}`).join(' · ')),
-      cap.planRoom != null ? line('מה שהתוכנית מאפשרת, כדי לסיים את המחזור ביעד', cap.planRoom, `יעד סוף המחזור (יתרה כלכלית): ${fmtMoney(plan.targets[0].end)}`) : null,
-      line('מה שהעו״ש מאפשר בלי לחצות את מסגרת הבנק', cap.liquidity, `מסגרת ${fmtMoney(cap.limit)} · היום הצפוף ביותר: ${fmtDate(cap.lowDay)}`),
-      total(`אפשר להוציא (נקבע לפי ${LIM[cap.limitBy]})`, cap.amount, srcTag('calc')),
-      cap.essentialsLeft > 0 ? h('p', { class: 'fin-meta2' }, `מתוך זה, לצרכים חיוניים (מוגנות): ${fmtMoney(cap.essentialsLeft)}.`) : null) : null,
+    cap.status !== 'missing' ? section('אפשר להוציא עד המשכורת', srcTag(cap.status === 'ok' && cap.approved ? 'calc' : 'estimate'),
+      h('p', { class: 'fin-meta2', style: { marginTop: 0 } }, `ההנחה: ההוצאה הגמישה יוצאת היום מהעו״ש. נבדק כל יום עד ${fmtDate(cap.T)} (המשכורת ב-${fmtDate(cap.salary)} לא נספרת).`),
+      line('יש עכשיו בעו״ש', cap.now, F.anchorLabel(eb.anchor, tz)),
+      cap.events.filter((e) => e.type === 'known').map((e) => line(e.label || 'חיוב', e.amount, `${fmtDate(e.date)} · ידוע`)),
+      cap.essentials.map((x) => line(`${x.name}: צפוי עד המשכורת`, -x.amount, x.byHabit ? 'לפי הקצב שלך · צורך חיוני' : 'לפי התקציב · צורך חיוני')),
+      total('הבסיס ביום האחרון לפני המשכורת', cap.series[cap.series.length - 1].base, srcTag('calc')),
+      line('רצפה: מסגרת הבנק', cap.floor, 'המסגרת לא נספרת ככסף; זה הגבול שאסור לחצות'),
+      cap.targetBank != null ? line('יעד סוף המחזור (שאישרת)', cap.targetEcon, `ביתרה כלכלית; בעו״ש: ${fmtMoney(cap.targetBank, { decimals: true })}`) : h('p', { class: 'fin-meta2' }, 'אין יעד סוף מחזור מאושר, ולכן נבדקת רק הרצפה.'),
+      line('המרווח הקטן ביותר מעל הרצפה או היעד', cap.H, cap.binding?.date ? `ב-${fmtDate(cap.binding.date)}` : ''),
+      line('יתרת התקציב הגמיש', cap.G, cap.rows.filter((r) => r.care !== 'protected' && r.left > 0).map((r) => `${r.name} ${fmtMoney(r.left)}`).join(' · ')),
+      total(cap.status === 'ok' ? 'אפשר להוציא: הנמוך מבין השניים' : 'אומדן בלבד (הנתונים לא מספיק עדכניים)', cap.status === 'ok' ? cap.amount : cap.estimate, srcTag(cap.status === 'ok' && cap.approved ? 'calc' : 'estimate')),
+      cap.gap > 0 ? h('p', { class: 'fin-meta2 warn-line' }, `הבסיס יורד מתחת לרצפה: חסרים ${fmtMoney(cap.gap, { decimals: true })} גם בלי הוצאות גמישות.`) : null) : null,
 
+    h('h3', { class: 'xsec-t', style: { marginTop: '22px' } }, 'תרחיש נפרד: אם אמשיך בהרגלים'),
+    h('p', { class: 'fin-meta2' }, 'זו תחזית לפי הקצב שלך, לא חלק מהחישוב למעלה. לא מחברים בין השניים.'),
     section('1. יש עכשיו', srcTag(eb.movements.length ? 'calc' : 'bank'),
       line(`יתרת העו״ש ${F.anchorLabel(eb.anchor, tz)}`, eb.anchor.amount, fromFile ? 'נלקחה מקובץ הבנק' : 'הוקלדה ידנית'),
       eb.movements.length ? h('div', { class: 'fin-meta2', style: { margin: '10px 0 2px' } }, 'תנועות שנרשמו אחרי היתרה הזו, ולכן עוד לא כלולות בה:') : null,
@@ -71,7 +78,7 @@ export function openExplain() {
       est.length ? est.map((x) => line(x.name, x.amount, x.byHabit ? `לפי הקצב שלך: כ-${fmtMoney(x.typical)} למחזור · ${{ high: 'ודאות גבוהה', medium: 'ודאות בינונית', low: 'ודאות נמוכה' }[x.certainty] || ''}` : `לפי התקציב: נשאר ${fmtMoney(x.remaining)} · אין עדיין היסטוריה`)) : h('p', { class: 'muted small' }, 'אין הוצאות צפויות.'),
       cardLater >= 1 ? h('p', { class: 'fin-meta2' }, 'החלק שבדרך כלל באשראי (', M(cardLater), ') יורד מהעו״ש רק ביום חיוב הכרטיס, אחרי המשכורת, ולכן לא נספר כאן.') : null,
       total('סך ההוצאות הצפויות', f.estimate, srcTag('forecast')),
-      h('p', { class: 'tiny muted' }, 'הסכומים מעוגלים לשקל, ולכן הסכום של השורות יכול להיות שונה בשקל או שניים מהסך.')),
+      h('p', { class: 'tiny muted' }, 'הסכומים באגורות, והשורות מסתכמות בדיוק לסך.')),
 
     section('4. נקודת השפל בעו״ש עד המשכורת', srcTag('forecast'),
       line('יש עכשיו + חיובים + הכנסות + הוצאות משוערות', f.endBalance, `היתרה הצפויה ב-${fmtDate(horizon)}`),

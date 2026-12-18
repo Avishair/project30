@@ -228,7 +228,7 @@ function incomeSim(sal) {
       h('div', { class: 'plan4' },
         h('div', { class: 'cell' }, h('div', { class: 'k' }, 'עודף במחזור'), h('div', { class: 'v' }, M(p.surplus))),
         h('div', { class: 'cell' }, h('div', { class: 'k' }, p.inOverdraft ? 'לצמצום המינוס' : 'לחיסכון'), h('div', { class: 'v' }, M(p.inOverdraft ? p.reduce : p.save))),
-        h('div', { class: 'cell' }, h('div', { class: 'k' }, 'יציאה מהמינוס'), h('div', { class: 'v vtext' }, p.exit?.already ? 'לא במינוס' : p.exit ? cycleName(p.exit.key) : 'אין עודף'))),
+        h('div', { class: 'cell' }, h('div', { class: 'k' }, 'יציאה מהמינוס'), h('div', { class: 'v vtext' }, p.exit?.already ? 'לא במינוס' : p.exit?.insufficient ? 'טרם ניתן לאמוד' : p.exit ? cycleName(p.exit.key) : 'אין עודף'))),
       base.exit && p.exit && !p.exit.already && base.exit.cycles > p.exit.cycles ? h('p', { class: 'fin-note' }, `מקדים את היציאה מהמינוס ב-${base.exit.cycles - p.exit.cycles} מחזורים.`) : null,
       p.gap > 0 ? h('p', { class: 'fin-note warn-line' }, 'גם בהכנסה הזו חסרים ', M(p.gap), ' לתקציב ריאלי.') : null);
   };

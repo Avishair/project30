@@ -862,3 +862,7 @@ body.privacy[data-pv-scope="content"] .pv-block::after { content: ''; visibility
 .formula .vtext { font-size: clamp(15px, 4.2vw, 18px); white-space: normal; }
 .fin-note.warn-line { color: var(--red); }
 .formula.f6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.src-estimate { border-style: dotted; } .src-missing { color: #8a5a00; border-color: #e0b44a; }
+/* personal lines that appear on settings screens too (health check): hidden in privacy mode everywhere */
+body.privacy .pv-any { visibility: hidden; position: relative; display: block; }
+body.privacy .pv-any::after { content: ''; visibility: visible; position: absolute; right: 0; left: 30%; top: 50%; height: 10px; transform: translateY(-50%); border-radius: 99px; background: var(--skel); }
