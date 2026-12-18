@@ -398,6 +398,34 @@ export function renderBackup() {
       });
     }
   } });
+  // "Check a backup file": decrypts in memory and reports; never restores or writes.
+  const checkIn = h('input', { type: 'file', accept: '.json,application/json', class: 'sr-only', id: 'check-file', onchange: async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    let b;
+    try { b = backup.parseBackup(await f.text()); } catch (ex) { return toast(ex.message); }
+    const HE = { transactions: 'עסקאות', categories: 'קטגוריות', methods: 'אמצעי תשלום', budgets: 'תקציבים', recurring: 'תשלומים קבועים', commitments: 'התחייבויות', anchors: 'עדכוני יתרה', goals: 'מטרות', tasks: 'משימות', docs: 'מסמכים ומחשבות', career: 'קריירה', rules: 'כללי סיווג', settings: 'הגדרות', decisions: 'החלטות' };
+    const report = (res) => openSheet(res.failed ? 'בגיבוי יש רשומות שלא נפתחו' : 'קובץ הגיבוי תקין', () => h('div', null,
+      h('div', { class: `notice ${res.failed ? 'red' : 'green'}` }, res.failed
+        ? `${res.ok} מתוך ${res.total} רשומות נפתחו. ${res.failed} לא נפתחו - לא כדאי להסתמך על הקובץ הזה. כדאי ליצור גיבוי חדש.`
+        : `כל ${res.total} הרשומות נפתחו בהצלחה עם המפתח. אפשר לשחזר מהקובץ הזה.`),
+      h('p', { class: 'small muted' }, `נוצר ב-${new Date(res.createdAt).toLocaleString('he-IL')}. ${res.sameVault ? 'הגיבוי שייך לכספת הזו.' : 'הגיבוי שייך לכספת אחרת, והביטוי שהזנת פותח אותו.'}`),
+      h('div', { class: 'card glass list', style: { padding: 0 } }, Object.entries(res.byCollection).sort((x, y) => y[1] - x[1]).map(([c, n]) =>
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, HE[c] || c)), h('div', { class: 'end num' }, String(n))))),
+      h('p', { class: 'tiny muted mt' }, 'זו בדיקה בלבד: שום דבר לא נשמר, לא שוחזר ולא נשלח לענן.')));
+    const run = async (secret) => report(await backup.verifyBackup(b, { currentDek: storeKey(), secret }));
+    try { await run(null); }
+    catch (ex) {
+      if (ex.message !== 'NEED_SECRET') return toast(ex.message);
+      openSheet('בדיקת הגיבוי', (api) => {
+        const p = input({ type: 'password', autocomplete: 'off' });
+        let rec = false;
+        return h('form', { onsubmit: async (ev) => { ev.preventDefault(); const v = p.value; p.value = ''; try { api.close(); await run(rec ? { recovery: v } : { passphrase: v }); } catch (e2) { toast(e2.message); } } },
+          h('p', { class: 'small muted' }, 'הקובץ הוצפן במפתח של כספת אחרת. הזן את הביטוי הסודי שהיה בשימוש כשהגיבוי נוצר, או את מפתח השחזור. הבדיקה נעשית במכשיר בלבד ושום דבר לא נשמר.'),
+          field('ביטוי סודי / מפתח שחזור', p), checkbox('זה מפתח שחזור', false, (v) => { rec = v; p.type = v ? 'text' : 'password'; }),
+          h('button', { class: 'btn block', type: 'submit' }, 'בדיקה'));
+      });
+    }
+  } });
   append(box, topbar('גיבוי ושחזור', { back: '#/more' }),
     h('section', { class: 'card glass' }, h('h2', null, 'גיבוי מוצפן לקובץ'),
       h('p', { class: 'small', style: { marginTop: 0 } }, 'קובץ JSON מוצפן עם כל הנתונים. לשחזור צריך את הביטוי הסודי או את מפתח השחזור. באייפון: בחר "שמירה בקבצים" ← iCloud Drive.'),
@@ -405,6 +433,9 @@ export function renderBackup() {
       h('button', { class: 'btn', onclick: async () => { const r = await backup.exportBackup(); if (r !== 'cancelled') toast('הגיבוי נוצר'); } }, 'יצירת גיבוי')),
     h('section', { class: 'card glass' }, h('h2', null, 'שחזור מקובץ גיבוי'),
       h('label', { for: 'restore-file', class: 'btn secondary', style: { cursor: 'pointer' } }, 'בחירת קובץ גיבוי'), fileIn),
+    h('section', { class: 'card glass' }, h('h2', null, 'בדיקת קובץ גיבוי'),
+      h('p', { class: 'small', style: { marginTop: 0 } }, 'בודק שאפשר לפתוח את כל הרשומות בקובץ, בלי לשחזר ובלי לשנות שום דבר.'),
+      h('label', { for: 'check-file', class: 'btn secondary', style: { cursor: 'pointer' } }, 'בדיקת קובץ'), checkIn),
     h('div', { class: 'section-title' }, 'נקודות שחזור במכשיר'),
     h('p', { class: 'tiny muted', style: { margin: '0 4px 10px' } }, 'נוצרות אוטומטית לפני ייבוא, שחזור ופעולות גדולות (8 אחרונות). הן לא מחליפות גיבוי לקובץ.'),
     snaps);
