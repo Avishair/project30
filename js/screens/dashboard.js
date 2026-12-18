@@ -1,6 +1,6 @@
 // Spending dashboard: where the money went, per budget cycle. Facts from recorded data only.
 import * as F from '../core/finance.js';
-import { h, topbar, seg, money, fmtMoney, fmtDate, empty, progress } from '../ui.js';
+import { h, topbar, seg, money, fmtMoney, fmtDate, empty, progress, isPrivate } from '../ui.js';
 import { S, today, catName, methodName , finTabs } from './common.js';
 import { addDays, dayOfWeek } from '../core/dates.js';
 
@@ -27,7 +27,7 @@ function barList(rows, max) {
     const w = max ? Math.max(0, r.value) / max : 0;
     const bw = r.budget && max ? Math.min(1, r.budget / max) : null;
     const over = r.budget != null && r.value > r.budget;
-    return h('div', { title: `${r.label}: ${fmtMoney(r.value, { decimals: true })}${r.budget ? ` מתוך ${fmtMoney(r.budget)}` : ''}` },
+    return h('div', { title: isPrivate() ? null : `${r.label}: ${fmtMoney(r.value, { decimals: true })}${r.budget ? ` מתוך ${fmtMoney(r.budget)}` : ''}` },
       h('div', { class: 'between small' }, h('span', { class: 'ellipsis' }, r.label),
         h('span', null, money(r.value), r.budget ? h('span', { class: 'muted' }, ` / ${fmtMoney(r.budget)}`) : null, over ? h('span', { class: 'neg' }, ' · חריגה') : null)),
       h('div', { style: { position: 'relative', height: '10px', marginTop: '5px', background: 'rgba(21,21,21,.06)', borderRadius: '99px' } },
@@ -41,7 +41,7 @@ function trendBars(points) {
   const max = Math.max(1, ...points.map((p) => Math.max(p.spent, p.planned || 0)));
   const H = 120;
   return h('div', { style: { display: 'flex', gap: '10px', padding: '6px 2px 0' }, role: 'img', 'aria-label': 'הוצאות לפי מחזור' },
-    points.map((p) => h('div', { style: { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', minWidth: 0 }, title: `${p.label}: הוצאות ${fmtMoney(p.spent)}${p.planned ? `, תקציב ${fmtMoney(p.planned)}` : ''}${p.income ? `, הכנסה ${fmtMoney(p.income)}` : ''}` },
+    points.map((p) => h('div', { style: { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', minWidth: 0 }, title: isPrivate() ? null : `${p.label}: הוצאות ${fmtMoney(p.spent)}${p.planned ? `, תקציב ${fmtMoney(p.planned)}` : ''}${p.income ? `, הכנסה ${fmtMoney(p.income)}` : ''}` },
       h('span', { class: 'tiny', style: { whiteSpace: 'nowrap' } }, p.spent ? fmtMoney(p.spent) : '-'),
       h('div', { style: { position: 'relative', width: '100%', maxWidth: '44px', height: `${H}px` } },
         h('div', { style: { position: 'absolute', bottom: 0, left: 0, right: 0, height: `${Math.max(2, (p.spent / max) * H)}px`, background: p.current ? 'var(--blue)' : 'rgba(91,112,131,.45)', borderRadius: '6px 6px 2px 2px' } }),
@@ -92,7 +92,7 @@ function foodFocus(state, key, isCurrent, t) {
         h('div', null, h('div', { class: 'title' }, tx.length ? fmtMoney(wTotal / tx.length, { decimals: true }) : '-'), h('div', { class: 'tiny muted' }, 'ממוצע לקנייה'))),
       top.length ? h('div', { class: 'mt' }, h('div', { class: 'tiny muted mb' }, 'איפה'), top.map(([m, v]) => h('div', { class: 'between small', style: { padding: '4px 0' } }, h('span', { class: 'ellipsis' }, `${m} · ${v.n}×`), money(v.s)))) : null,
       h('div', { class: 'tiny muted mt mb' }, 'ב-4 המחזורים האחרונים'),
-      h('div', { style: { display: 'flex', gap: '10px', alignItems: 'flex-end', height: '90px' } }, hist.map((x) => h('div', { style: { flex: 1, textAlign: 'center' }, title: `${mName(x.k)}: ${fmtMoney(x.w)}` },
+      h('div', { style: { display: 'flex', gap: '10px', alignItems: 'flex-end', height: '90px' } }, hist.map((x) => h('div', { style: { flex: 1, textAlign: 'center' }, title: isPrivate() ? null : `${mName(x.k)}: ${fmtMoney(x.w)}` },
         h('div', { class: 'tiny' }, x.w ? fmtMoney(x.w) : '-'),
         h('div', { style: { height: `${Math.max(2, (x.w / maxH) * 56)}px`, background: x.k === key ? 'var(--blue)' : 'rgba(91,112,131,.45)', borderRadius: '6px 6px 2px 2px', margin: '4px auto 0', maxWidth: '40px' } }),
         h('div', { class: 'tiny muted' }, mName(x.k))))),

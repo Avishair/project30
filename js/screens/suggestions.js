@@ -36,7 +36,7 @@ function act(ins) {
     setTimeout(() => { const n = document.querySelector('.sheet.open input'); if (n && !n.value) n.value = a.name || ins.title; }, 80);
   } else if (a.type === 'budget') {
     budgetEditor(cycleOf(today(), store.settings().cycleStartDay).key);
-    toast(`הצעה: ${fmtMoney(a.amount)} ל${ins.title.split(':')[0]}. השינוי יישמר רק כשתלחץ "שמירה".`, { ms: 8000 });
+    toast(`הצעה: ${fmtMoney(a.amount)} ל${ins.title.split(':')[0]}. השינוי יישמר רק כשתלחץ "שמירה".`, { ms: 8000, privateText: 'ההצעה מולאה. השינוי יישמר רק כשתלחץ "שמירה".' });
   } else if (a.type === 'open') location.hash = a.href;
   decide(ins, 'converted', { action: a.type });
 }

@@ -359,9 +359,51 @@ body.typing .tabbar { display: none; }
 .drag-handle { cursor: grab; color: var(--text-3); }
 .kbd-hint { font-size: 12px; color: var(--text-3); }
 
-/* ---------- Privacy mode: hides amounts, charts and sensitive text on screen. Visual only, not encryption. ---------- */
-body.privacy .money, body.privacy .num, body.privacy .chart, body.privacy .spark, body.privacy [data-sensitive], body.privacy .hero .value, body.privacy input.amount {
-  filter: blur(9px); user-select: none;
+/* ---------- Privacy mode (visual only; not a lock and not encryption) ----------
+   Personal content is replaced by neutral skeleton bars that keep the screen's structure.
+   visibility:hidden also removes the hidden text from what screen readers announce; the bar is an
+   empty pseudo-element. Amounts are hidden everywhere; names, descriptions, tasks, goals, career,
+   merchants, insights and documents are hidden on content screens (body[data-pv-scope=content]).
+   A field shows its text only while it has focus, i.e. while it is being edited on purpose. */
+:root { --skel: rgba(22, 23, 25, .085); --skel-line: 0.58em; }
+/* single-line items: amounts everywhere */
+body.privacy .money, body.privacy .num, body.privacy .hero .value, body.privacy .toast-detail,
+/* single-line items on content screens */
+body.privacy[data-pv-scope="content"] :is(.main, .pv-sheet) :is(.row .title, .row .meta, .row .end, .row .sub, .ellipsis),
+body.privacy[data-pv-scope="content"] .main :is(.mid, .big, .goal-name, .goal-next, .goal-val, .hrow .grow, .ins-t, summary + .small, summary ~ .tiny) {
+  visibility: hidden; position: relative; user-select: none;
+}
+body.privacy .money::after, body.privacy .num::after, body.privacy .hero .value::after, body.privacy .toast-detail::after,
+body.privacy[data-pv-scope="content"] :is(.main, .pv-sheet) :is(.row .title, .row .meta, .row .end, .row .sub, .ellipsis)::after,
+body.privacy[data-pv-scope="content"] .main :is(.mid, .big, .goal-name, .goal-next, .goal-val, .hrow .grow, .ins-t, summary + .small, summary ~ .tiny)::after {
+  content: ''; visibility: visible; position: absolute; right: 0; left: 0; top: 50%; height: var(--skel-line); max-height: 18px; min-height: 8px;
+  transform: translateY(-50%); border-radius: 99px; background: var(--skel); pointer-events: none;
+}
+/* varied lengths read as text, not as a grid of boxes */
+body.privacy[data-pv-scope="content"] :is(.main, .pv-sheet) .row .title::after { left: 22%; }
+body.privacy[data-pv-scope="content"] :is(.main, .pv-sheet) .row .meta::after { left: 48%; }
+body.privacy[data-pv-scope="content"] .main .goal-next::after, body.privacy[data-pv-scope="content"] .main .hrow .grow::after { left: 30%; }
+/* an amount inside a sentence keeps a word-sized gap */
+body.privacy .money, body.privacy .num { display: inline-block; min-width: 3.2em; }
+/* multi-line text on content screens: a few soft lines */
+body.privacy[data-pv-scope="content"] .main :is(p:not(.fin-note), li, .notice, .road-text) { visibility: hidden; position: relative; }
+body.privacy[data-pv-scope="content"] .main :is(p:not(.fin-note), li, .notice, .road-text)::after {
+  content: ''; visibility: visible; position: absolute; inset: .3em 0 .3em 12%; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, var(--skel) 0 .62em, transparent .62em 1.45em); border-radius: 4px;
+}
+body.privacy[data-pv-scope="content"] .main .notice :is(.btn, a, button) { visibility: visible; position: relative; z-index: 1; }
+/* charts and progress: the frame stays, the data goes */
+body.privacy :is(.chart, .spark) > * { visibility: hidden; }
+body.privacy :is(.chart, .spark) { background: linear-gradient(to top, var(--skel) 0 1px, transparent 1px) bottom / 100% 100% no-repeat,
+  repeating-linear-gradient(to right, transparent 0 6%, var(--skel) 6% 14%, transparent 14% 20%) bottom / 100% 55% no-repeat; border-radius: 6px; }
+body.privacy :is(.bar i, .gbar span) { visibility: hidden; }
+/* fields: hidden until focused on purpose */
+body.privacy :is(input:not([type=checkbox]):not([type=radio]):not([type=search]):not([type=file]):not([type=range]), textarea):not(:focus):not(:placeholder-shown) {
+  color: transparent; -webkit-text-fill-color: transparent; text-shadow: none; caret-color: var(--text);
+  background-image: linear-gradient(var(--skel), var(--skel)); background-repeat: no-repeat; background-size: 55% var(--skel-line); background-position: right 14px center;
+}
+body.privacy textarea:not(:focus):not(:placeholder-shown) {
+  background-image: repeating-linear-gradient(to bottom, var(--skel) 0 .6em, transparent .6em 1.5em); background-size: 82% calc(100% - 24px); background-position: right 14px top 14px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -398,7 +440,7 @@ body.privacy-cover #app { background: var(--bg); min-height: 100vh; }
 .fin-meta { font-size: 15px; color: var(--text); } .fin-meta2 { font-size: 13px; color: var(--text-2); margin-top: 4px; }
 .sep { margin: 0 8px; color: var(--text-2); }
 .fin-plant { flex: 0 0 clamp(96px, 30%, 150px); display: flex; justify-content: center; }
-.fin-plant .p30-plant { width: 100%; height: auto; }
+.fin-plant .p30-fig { width: 100%; }
 .fin-top.plant-small .fin-plant { flex-basis: 72px; }
 .fin-top.plant-off .fin-plant { display: none; }
 .fin-missing { font-size: 22px; font-weight: 700; line-height: 1.3; margin: 10px 0 6px; }
@@ -444,7 +486,7 @@ body.privacy-cover #app { background: var(--bg); min-height: 100vh; }
 .goal-next { font-size: 14px; color: var(--text); margin-top: 10px; }
 .gbar { height: 8px; border-radius: 99px; background: var(--blue-soft); margin-top: 14px; overflow: hidden; direction: ltr; }
 .gbar span { display: block; height: 100%; background: var(--blue); border-radius: 99px; }
-.goal-plant { flex: 0 0 150px; } .goal-plant .p30-plant { width: 100%; }
+.goal-plant { flex: 0 0 150px; }
 .road { display: flex; gap: 16px; align-items: flex-end; } .road-text { margin: 0; font-size: 15px; line-height: 1.5; }
 
 @media (min-width: 960px) {
@@ -471,7 +513,7 @@ body.privacy-cover #app { background: var(--bg); min-height: 100vh; }
 .mrow .ml { display: flex; flex-direction: column; }
 .mrow .ms { font-size: 13px; font-weight: 400; color: var(--text-2); }
 .menu-plant { flex: 0 0 clamp(96px, 32%, 150px); padding-top: 12px; }
-.menu-plant .p30-plant { width: 100%; }
+
 @media (max-width: 340px) { .menu-plant { display: none; } }
 
 /* Feedback card (reference 03-success): small, never blocks navigation */
@@ -481,24 +523,50 @@ body.privacy-cover #app { background: var(--bg); min-height: 100vh; }
 .toast.rich .toast-title { font-size: 18px; font-weight: 700; }
 .toast.rich .toast-detail { font-size: 14px; color: var(--text-2); margin-top: 2px; }
 .toast.rich .toast-act { color: var(--blue); padding: 6px 0 0; font-size: 15px; }
-.toast.rich .p30-plant { width: 64px; height: auto; flex: none; }
+.toast.rich .p30-fig { width: 64px; flex: none; }
 .toast { bottom: calc(var(--safe-b) + 104px); }
 
-/* Figure motion (implementation/motion.css from the kit) */
-.p30-plant { display: block; pointer-events: none; user-select: none; -webkit-user-drag: none; transform-origin: center bottom; }
-.p30-plant[data-motion="enter"] { animation: p30-plant-enter 220ms cubic-bezier(.2,.75,.2,1) both; }
-.p30-plant[data-motion="peek"] { animation: p30-plant-peek 240ms cubic-bezier(.2,.75,.2,1) both; }
-.p30-plant[data-motion="success"] { animation: p30-plant-success 340ms cubic-bezier(.2,.75,.2,1) both; }
-@keyframes p30-plant-enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
-@keyframes p30-plant-peek { from { opacity: 0; transform: translateX(-7px) rotate(-2deg); } to { opacity: 1; transform: none; } }
-@keyframes p30-plant-success { 0% { opacity: 0; transform: scale(.96); } 60% { opacity: 1; transform: scale(1.025); } 100% { opacity: 1; transform: none; } }
+/* ---------- Botanical figure: entry, slow organic idle, soft grounded shadow ----------
+   Transform and opacity only (composited, no layout). Sway and breathing run on different
+   periods so the movement never repeats mechanically. One figure moves at a time: figures on
+   the page pause while a sheet or a feedback card with its own figure is open. */
+.p30-fig { position: relative; display: block; width: 100%; padding-bottom: 7%; pointer-events: none; user-select: none;
+  --sway: 1.2deg; --sway-t: 7.6s; --breath: 1.014; --breath-t: 5.2s; --shadow: .22; }
+.p30-fig::after { content: ''; position: absolute; z-index: 0; left: 20%; right: 20%; bottom: 2%; height: 9%; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(22, 23, 25, var(--shadow)), rgba(22, 23, 25, calc(var(--shadow) * .35)) 58%, rgba(22, 23, 25, 0));
+  filter: blur(5px); animation: p30-shadow var(--sway-t) ease-in-out infinite; }
+.p30-sway { position: relative; z-index: 1; display: block; transform-origin: 50% 97%; animation: p30-sway var(--sway-t) ease-in-out infinite; }
+.p30-fig .p30-plant { display: block; width: 100%; height: auto; transform-origin: 50% 100%; animation: p30-breathe var(--breath-t) ease-in-out infinite;
+  -webkit-user-drag: none; }
+@keyframes p30-sway { 0%, 100% { transform: rotate(calc(var(--sway) * -1)); } 50% { transform: rotate(var(--sway)); } }
+@keyframes p30-breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(calc(2 - var(--breath)), var(--breath)) translateY(-0.4%); } }
+@keyframes p30-shadow { 0%, 100% { transform: translateX(-2%) scaleX(.97); opacity: .9; } 50% { transform: translateX(2%) scaleX(1.03); opacity: 1; } }
+/* Each pose has its own temperament */
+.p30-fig[data-plant="home"] { --sway: 1.3deg; --sway-t: 7.8s; --breath: 1.016; --breath-t: 5.4s; }
+.p30-fig[data-plant="menu"] { --sway: .9deg; --sway-t: 6.4s; --breath: 1.012; --breath-t: 4.6s; --shadow: .18; }
+.p30-fig[data-plant="success"] { --sway: .8deg; --sway-t: 6s; --breath: 1.014; --breath-t: 4.2s; padding-bottom: 9%; }
+.p30-fig[data-plant="goals"] { --sway: 1deg; --sway-t: 9.4s; --breath: 1.02; --breath-t: 6.6s; --shadow: .24; }
+.p30-fig[data-plant="purchase"] { --sway: .6deg; --sway-t: 8.4s; --breath: 1.01; --breath-t: 5.8s; }
+.p30-fig[data-plant="tasks"] { --sway: .9deg; --sway-t: 7s; --breath: 1.012; --breath-t: 5s; }
+.p30-fig[data-plant="thinking"] { --sway: .3deg; --sway-t: 6s; --breath: 1.022; --breath-t: 2s; }
+.p30-fig[data-plant="retry"] { --sway: .5deg; --sway-t: 10s; --breath: 1.01; --breath-t: 6s; }
+.p30-fig[data-plant="reflect"] { --sway: .9deg; --sway-t: 10.4s; --breath: 1.016; --breath-t: 7s; }
+/* Entry (once), on the outer layer so it never fights the idle motion */
+.p30-fig[data-motion="enter"] { animation: p30-plant-enter 420ms cubic-bezier(.2,.75,.2,1) both; }
+.p30-fig[data-motion="peek"] { animation: p30-plant-peek 300ms cubic-bezier(.2,.75,.2,1) both; }
+.p30-fig[data-motion="success"] { animation: p30-plant-success 380ms cubic-bezier(.2,.75,.2,1) both; }
+@keyframes p30-plant-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes p30-plant-peek { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+@keyframes p30-plant-success { 0% { opacity: 0; transform: scale(.96); } 60% { opacity: 1; transform: scale(1.02); } 100% { opacity: 1; transform: none; } }
+/* One moving figure at a time */
+body:has(.sheet.open) .main .p30-fig *, body:has(.sheet.open) .main .p30-fig::after,
+body:has(.toast.rich) .main .p30-fig *, body:has(.toast.rich) .main .p30-fig::after,
+body:has(.toast.rich) .sheet .p30-fig *, body:has(.toast.rich) .sheet .p30-fig::after { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .p30-plant, .p30-action, .nb-c { animation: none !important; transition: none !important; }
+  .p30-fig, .p30-fig *, .p30-fig::after, .p30-action, .nb-c { animation: none !important; transition: none !important; }
   .p30-action:active, .nb:active .nb-c { transform: none !important; }
   .toast, .toast.rich, .sheet, .sheet-backdrop { transition: none !important; }
 }
-/* Privacy: amounts hidden in the feedback card too */
-body.privacy .toast .money { filter: blur(7px); }
 
 /* Large text (200%): wrap instead of pushing content off screen */
 .apphead { flex-wrap: wrap; row-gap: 8px; }
@@ -513,3 +581,9 @@ body.privacy .toast .money { filter: blur(7px); }
 .tabbar .nb-c { width: min(48px, 100%); height: auto; aspect-ratio: 1; }
 .tabbar .nb.add .nb-c { width: min(54px, 100%); height: auto; }
 .tabbar .nb-l { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.privacy .fin .amount::after { max-height: none; height: .46em; left: 18%; }
+
+/* privacy: milestone names next to their checkbox, and the home amount keeps its block layout */
+body.privacy[data-pv-scope="content"] .main label.check > span { visibility: hidden; position: relative; display: inline-block; min-width: 9em; }
+body.privacy[data-pv-scope="content"] .main label.check > span::after { content: ''; visibility: visible; position: absolute; right: 0; left: 0; top: 50%; height: var(--skel-line); max-height: 14px; transform: translateY(-50%); border-radius: 99px; background: var(--skel); }
+body.privacy .fin .amount { display: block; min-width: 0; }

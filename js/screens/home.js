@@ -5,7 +5,7 @@
 import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
 import { diffDays, addDays, isoOfInstant } from '../core/dates.js';
-import { h, icon, fmtMoney, fmtDate, barsChart, plant } from '../ui.js';
+import { h, icon, fmtMoney, fmtDate, barsChart, plant, isPrivate } from '../ui.js';
 import { S, today } from './common.js';
 import { updateBalance } from './finance.js';
 import { quickAdd } from './quickadd.js';
@@ -52,7 +52,7 @@ function finance(state, t, pref) {
   if (f.income) notes.push(h('p', { class: 'fin-note' }, 'החיובים כוללים הכנסה צפויה של ', M(f.income), '.'));
   if (age > 7) notes.push(h('p', { class: 'fin-note' }, 'היתרה לא עודכנה כבר זמן מה, כך שהאומדן פחות מדויק. ', h('button', { class: 'link', type: 'button', onclick: () => updateBalance() }, 'עדכון יתרה')));
   return h('section', { class: `fin${negative ? ' negative' : ''}`, 'aria-label': negative ? 'פער צפוי עד המשכורת' : 'פנוי עד המשכורת' },
-    h('a', { class: 'fin-link', href: '#/fin', 'aria-label': `${negative ? 'פער צפוי' : 'פנוי'} עד המשכורת: ${amountText}. למסך הכסף` }), top, formula, notes);
+    h('a', { class: 'fin-link', href: '#/fin', 'aria-label': isPrivate() ? 'למסך הכסף' : `${negative ? 'פער צפוי' : 'פנוי'} עד המשכורת: ${amountText}. למסך הכסף` }), top, formula, notes);
 }
 
 // No balance or no salary date: say what is missing, never show 0 instead.
@@ -145,7 +145,7 @@ function focusGoal(state, t, desktop) {
         m.pct != null
           ? [h('div', { class: 'goal-val' }, h('span', { class: money ? 'money' : 'num' }, h('bdi', null, fmtV(m.current)))),
             h('div', { class: 'fin-meta2' }, 'מתוך ', h('span', { class: money ? 'money' : 'num' }, h('bdi', null, fmtV(m.target)))),
-            h('div', { class: 'gbar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(m.pct * 100)), 'aria-label': `התקדמות ${g.name}` }, h('span', { style: { width: `${Math.round(m.pct * 100)}%` } }))]
+            h('div', { class: 'gbar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-label': isPrivate() ? 'התקדמות במטרה' : `התקדמות ${g.name}`, 'aria-valuenow': isPrivate() ? null : String(Math.round(m.pct * 100)) }, h('span', { style: { width: `${Math.round(m.pct * 100)}%` } }))]
           : h('div', { class: 'fin-meta2' }, g.metricSource === 'none' || !g.metricSource ? 'מטרה איכותית, נמדדת באבני הדרך' : 'אין עדיין ערך נוכחי או יעד מספרי'),
         next ? h('div', { class: 'goal-next' }, 'הצעד הבא: ', next.title || next.text || '', next.date ? ` · ${fmtDate(next.date)}` : '') : null),
       desktop ? h('div', { class: 'goal-plant' }, plant('goals', { motion: 'none' })) : null));
@@ -219,9 +219,18 @@ export function fitHero() {
   const top = document.querySelector('.fin .fin-top');
   const amt = top?.querySelector('.amount');
   if (!top || !top.isConnected) return;
+  // In privacy mode the amount is a fixed skeleton bar: nothing to fit, keep the figure.
+  if (document.body.classList.contains('privacy')) { top.classList.remove('plant-small', 'plant-off'); if (amt) amt.style.fontSize = ''; return; }
   top.classList.remove('plant-small', 'plant-off');
   if (amt) amt.style.fontSize = '';
-  const over = () => (amt ? amt.scrollWidth > amt.clientWidth + 1 : false) || top.scrollWidth > top.clientWidth + 1;
+  // Measures the figure's box, not the figure: its idle sway must not count as an overlap.
+  const box = top.querySelector('.fin-plant');
+  const over = () => {
+    if (amt && amt.scrollWidth > amt.clientWidth + 1) return true;
+    if (!box || getComputedStyle(box).display === 'none' || !amt) return false;
+    const a = amt.querySelector('bdi')?.getBoundingClientRect() || amt.getBoundingClientRect();
+    return a.left < box.getBoundingClientRect().right + 24;
+  };
   if (over()) top.classList.add('plant-small');
   if (over()) top.classList.add('plant-off');
   let guard = 0;

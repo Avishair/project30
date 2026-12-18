@@ -3,7 +3,7 @@ import * as db from './data/db.js';
 import * as store from './data/store.js';
 import * as sync from './data/sync.js';
 import * as C from './data/crypto.js';
-import { h, icon, toast, clearToast, openSheet, closeAllSheets, field, input, relTime, plant } from './ui.js';
+import { h, icon, toast, clearToast, openSheet, closeAllSheets, field, input, relTime, plant, isPrivate, maskAmounts, watchAmounts } from './ui.js';
 import { quickAdd } from './screens/quickadd.js';
 import { taskSheet } from './screens/tasks.js';
 import { goalSheet } from './screens/goals.js';
@@ -325,6 +325,11 @@ export function render(force = false) {
   currentRoute = path;
   const s = store.settings();
   const hidden = new Set(s.hiddenModules || []);
+  // Privacy mode hides personal content on content screens; settings/backup screens keep their labels
+  // (amounts there are still hidden). Set before rendering so screens can pick neutral labels.
+  const settingsLike = /^\/(settings|more|backup)(\/|$)/.test(path) && path !== '/settings/rules';
+  document.body.dataset.pvScope = settingsLike ? 'settings' : 'content';
+  applyPrivacy();
   const main = h('main', { class: 'main', id: 'main' });
   if (s.demoActive) main.append(h('div', { class: 'banner-demo' }, h('span', { class: 'pill amber' }, 'מוצגים נתוני ניסיון - אפשר למחוק אותם בהגדרות')));
   try { main.append(route.render(params)); }
@@ -333,7 +338,7 @@ export function render(force = false) {
   const top = seg1 === 'fin' ? 'fin' : seg1 === 'tasks' ? 'tasks' : ['goals', 'career', 'suggest'].includes(seg1) ? 'goals' : seg1 === 'home' ? 'home' : 'other';
   const AREAS = [['#/home', 'home', 'בית', 'home'], ['#/fin', 'fin', 'כסף', 'card'], ['#/tasks', 'tasks', 'משימות', 'checklist'], ['#/goals', 'goals', 'מטרות', 'target']];
   const cur = (name) => (top === name ? 'page' : null);
-  const privacyBtn = () => h('button', { class: 'tool', type: 'button', 'aria-pressed': String(privacyOn()), 'aria-label': privacyOn() ? 'מצב פרטיות פעיל: הצגת סכומים' : 'מצב פרטיות: הסתרת סכומים', onclick: () => { togglePrivacy(); render(true); } }, icon(privacyOn() ? 'eyeOff' : 'eye', 24));
+  const privacyBtn = () => h('button', { class: 'tool', type: 'button', 'aria-pressed': String(privacyOn()), 'aria-label': privacyOn() ? 'מצב פרטיות פעיל: הצגת המידע' : 'מצב פרטיות: הסתרת מידע אישי', onclick: () => { togglePrivacy(); render(true); } }, icon(privacyOn() ? 'eyeOff' : 'eye', 24));
   // v3 wordmark is temporary: shown in the preview only. The live app keeps the approved logo until Avishai approves a change.
   const logo = () => h('a', { class: 'logo', href: '#/home', 'aria-label': 'PROJECT 30, בית' },
     CONFIG.preview ? h('span', { class: 'wordmark', 'aria-hidden': 'true' }, h('span', { class: 'wm-p' }, 'PROJECT'), h('span', { class: 'wm-30' }, h('i'), '30')) : h('img', { src: 'icons/logo.svg', alt: 'PROJECT 30' }));
@@ -357,11 +362,12 @@ export function render(force = false) {
 
 // ---------- Privacy mode (visual only; not encryption) ----------
 function privacyOn() { try { return localStorage.getItem('p30-privacy') === '1'; } catch { return false; } }
-function applyPrivacy() { document.body.classList.toggle('privacy', privacyOn()); }
+function applyPrivacy() { document.body.classList.toggle('privacy', privacyOn()); if (privacyOn()) { watchAmounts(); maskAmounts(document.getElementById('app')); } }
 function togglePrivacy() {
   try { localStorage.setItem('p30-privacy', privacyOn() ? '0' : '1'); } catch { /* storage unavailable */ }
   applyPrivacy();
-  toast(privacyOn() ? 'מצב פרטיות: הסכומים מוסתרים' : 'הסכומים מוצגים');
+  import('./screens/home.js').then((m) => m.fitHero()).catch(() => {});
+  toast(privacyOn() ? 'מצב פרטיות: המידע האישי מוסתר' : 'המידע מוצג');
 }
 
 // ---------- Global add ----------
@@ -403,6 +409,7 @@ export function openMenu() {
 // ---------- Global search (in memory, over decrypted data; nothing is indexed or stored) ----------
 export function openSearch() {
   openSheet('חיפוש', (api) => {
+    api.sheet.classList.add('pv-sheet');
     const q = h('input', { class: 'input', type: 'search', placeholder: 'עסק, סכום, משימה, מטרה, מסמך…', autofocus: true, 'aria-label': 'חיפוש' });
     const out = h('div', { class: 'list', style: { margin: '8px -20px 0' } });
     const norm = (x) => String(x || '').toLowerCase();
@@ -416,7 +423,7 @@ export function openSearch() {
       for (const x of store.all('docs')) if (norm(x.title).includes(t) || norm(x.body).includes(t)) res.push({ kind: 'מסמך', title: x.title || 'ללא כותרת', meta: '', open: () => { location.hash = `#/goals/doc/edit?id=${x.id}`; }, date: '' });
       for (const x of store.all('career')) if (norm(x.title).includes(t) || norm(x.text).includes(t)) res.push({ kind: 'קריירה', title: x.title || x.text?.slice(0, 40) || '-', meta: '', open: () => { location.hash = '#/career'; }, date: x.date || '' });
       res.sort((a, b) => (a.date < b.date ? 1 : -1));
-      out.replaceChildren(res.length ? res.slice(0, 40).map((r) => h('button', { class: 'row', type: 'button', onclick: () => { api.close(); setTimeout(r.open, 60); } },
+      out.replaceChildren(res.length ? res.slice(0, 40).map((r) => h('button', { class: 'row', type: 'button', 'aria-label': isPrivate() ? `תוצאה ${r.kind || ''} (מוסתרת במצב פרטיות)` : null, onclick: () => { api.close(); setTimeout(r.open, 60); } },
         h('div', { class: 'grow' }, h('div', { class: 'title ellipsis' }, r.title), h('div', { class: 'meta' }, [r.kind, r.meta].filter(Boolean).join(' · '))), icon('chevron', 16))) : h('div', { class: 'muted small', style: { padding: '8px 20px' } }, 'לא נמצאו תוצאות.'));
     };
     q.addEventListener('input', run);

@@ -166,7 +166,7 @@ async function afterSave(saved, existing, suggestedCat, state) {
   // Already imported? Same amount within 4 days from a bank/card file → offer to drop the new entry.
   const twin = state.transactions.find((t) => t.id !== saved.id && (t.source === 'import' || t.source === 'manual+import') && Math.round(t.amount * 100) === Math.round(saved.amount * 100) && Math.abs((new Date(t.date) - new Date(saved.date)) / 86400000) <= 4 && Math.sign(KINDS[t.kind]?.bank || 0) === Math.sign(KINDS[saved.kind]?.bank || 0));
   if (twin) {
-    toast(`נשמר. ייתכן שזו "${twin.merchant || 'עסקה'}" מ-${fmtDate(twin.date)} שכבר יובאה מהקובץ.`, { action: 'זו אותה עסקה, לבטל', ms: 10000, onAction: () => store.purge('transactions', [saved.id]) });
+    toast(`נשמר. ייתכן שזו "${twin.merchant || 'עסקה'}" מ-${fmtDate(twin.date)} שכבר יובאה מהקובץ.`, { privateText: 'נשמר. ייתכן שיש התאמה לרשומה קיימת', action: 'זו אותה עסקה, לבטל', ms: 10000, onAction: () => store.purge('transactions', [saved.id]) });
     return;
   }
   // Offer to link to an open commitment / scheduled payment with the same amount.
@@ -175,7 +175,7 @@ async function afterSave(saved, existing, suggestedCat, state) {
     const near = (d) => d && Math.abs((new Date(d) - new Date(saved.date)) / 86400000) <= 10;
     const c = state.commitments.find((x) => x.status === 'open' && Number(x.amount) === saved.amount && (!x.dueDate || near(x.dueDate)));
     if (c) {
-      toast(`נשמר. האם זה התשלום של "${c.name}"?`, { action: 'כן, סמן כשולם', ms: 9000, onAction: async () => {
+      toast(`נשמר. האם זה התשלום של "${c.name}"?`, { privateText: 'נשמר. ייתכן שיש התאמה לרשומה קיימת', action: 'כן, סמן כשולם', ms: 9000, onAction: async () => {
         await store.put('commitments', { ...c, status: 'paid', paidTxId: saved.id }, { logText: `התחייבות סומנה כשולמה: ${c.name}` });
         await store.put('transactions', { ...saved, commitmentId: c.id });
       } });
@@ -186,7 +186,7 @@ async function afterSave(saved, existing, suggestedCat, state) {
       const occ = occurrences(r, addDays(saved.date, -10), addDays(saved.date, 10))[0];
       if (!occ) continue;
       const key = occurrenceKey(r, occ);
-      toast(`נשמר. האם זה התשלום של "${r.name}" (${fmtDate(occ)})?`, { action: 'כן', ms: 9000, onAction: () => store.put('transactions', { ...saved, linkKey: key }) });
+      toast(`נשמר. האם זה התשלום של "${r.name}" (${fmtDate(occ)})?`, { privateText: 'נשמר. ייתכן שיש התאמה לרשומה קיימת', action: 'כן', ms: 9000, onAction: () => store.put('transactions', { ...saved, linkKey: key }) });
       return;
     }
   }

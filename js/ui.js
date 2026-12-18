@@ -186,7 +186,9 @@ export function confirmDialog({ title, text, confirm = 'אישור', danger = fa
 let toastEl = null, toastTimer = null;
 // A short, non-blocking message. With `plant`, it is the v3 feedback card (only call it after the
 // operation really succeeded). `detail` may hold nodes; amounts inside .money stay hidden in privacy mode.
-export function toast(text, { action, onAction, ms = 3800, plant: plantName, detail } = {}) {
+export function toast(text, { action, onAction, ms = 3800, plant: plantName, detail, privateText } = {}) {
+  // In privacy mode a message that names something personal is replaced by its neutral version.
+  if (isPrivate() && privateText) text = privateText;
   toastEl?.remove();
   clearTimeout(toastTimer);
   const actBtn = action ? h('button', { type: 'button', class: 'toast-act', onclick: () => { onAction?.(); hide(); } }, action) : null;
@@ -321,8 +323,54 @@ export function barsChart(bars, { width = 220, height = 110, aria = '' } = {}) {
   return svg;
 }
 
-// Botanical figure (v3). Decorative only: empty alt, hidden from screen readers, never clickable.
-// motion: 'enter' | 'peek' | 'success' | 'none'. Respects prefers-reduced-motion in CSS.
+// Privacy mode is on (visual only: it hides personal content on screen, it does not encrypt).
+export function isPrivate() { return typeof document !== 'undefined' && document.body?.classList.contains('privacy'); }
+
+// Privacy mode: amounts written inside sentences ("מסגרת ₪3,000") are wrapped, on screen only, in
+// the same hidden .money element, so they are neither shown nor announced. Data and calculations
+// are untouched; inputs are not text nodes and are handled in CSS.
+const AMOUNT_RE = /-?₪\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?₪/g;
+const HAS_AMOUNT = /₪\s?\d|\d\s?₪/;
+export function maskAmounts(root) {
+  if (!root || !isPrivate()) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (HAS_AMOUNT.test(n.data) && !n.parentElement?.closest('.money, .num, script, style, textarea, option, [data-no-mask]') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+  });
+  const nodes = []; let n;
+  while ((n = walker.nextNode())) nodes.push(n);
+  for (const node of nodes) {
+    const frag = document.createDocumentFragment(); let last = 0; AMOUNT_RE.lastIndex = 0; let m;
+    while ((m = AMOUNT_RE.exec(node.data))) {
+      if (m.index > last) frag.append(node.data.slice(last, m.index));
+      frag.append(h('span', { class: 'money' }, h('bdi', null, m[0])));
+      last = m.index + m[0].length;
+    }
+    if (last < node.data.length) frag.append(node.data.slice(last));
+    node.replaceWith(frag);
+  }
+  // Element names given by attribute are not text nodes
+  for (const el of root.querySelectorAll?.('[aria-label], [title]') || []) {
+    for (const a of ['aria-label', 'title']) { const v = el.getAttribute(a); if (v && /₪\s?\d|\d\s?₪/.test(v)) el.setAttribute(a, v.replace(AMOUNT_RE, 'סכום מוסתר')); }
+  }
+}
+let maskObserver = null;
+export function watchAmounts() {
+  if (maskObserver || typeof MutationObserver === 'undefined') return;
+  maskObserver = new MutationObserver((muts) => {
+    if (!isPrivate()) return;
+    for (const m of muts) for (const node of m.addedNodes) {
+      if (node.nodeType === 1 && !node.closest('.money, .num')) maskAmounts(node);
+      else if (node.nodeType === 3 && node.parentElement && !node.parentElement.closest('.money, .num')) maskAmounts(node.parentElement);
+    }
+  });
+  maskObserver.observe(document.body, { childList: true, subtree: true, characterData: false });
+}
+
+// Botanical figure (v3). Decorative only: hidden from screen readers, never clickable, no text.
+// Three layers so the motions stay independent: entry (.p30-fig), sway (.p30-sway), breathing (img).
+// motion: 'enter' | 'peek' | 'success' | 'none' (entry only; the slow idle motion is in CSS per figure).
 export function plant(name, { motion = 'none', className = '' } = {}) {
-  return h('img', { class: `p30-plant ${className}`.trim(), src: `assets/botanical/${name}.png`, alt: '', 'aria-hidden': 'true', decoding: 'async', draggable: 'false', 'data-motion': motion === 'none' ? null : motion });
+  return h('span', { class: `p30-fig ${className}`.trim(), 'data-plant': name, 'data-motion': motion === 'none' ? null : motion, 'aria-hidden': 'true' },
+    h('span', { class: 'p30-sway' },
+      h('img', { class: 'p30-plant', src: `assets/botanical/${name}.png`, alt: '', decoding: 'async', draggable: 'false' })));
 }

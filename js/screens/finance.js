@@ -278,7 +278,7 @@ export function renderTx(params) {
             const before = acceptable.flatMap((x) => x.g);
             await store.putMany('transactions', all, { logText: `אושרו ${all.length} הצעות סיווג` });
             const res = await learn(all);
-            toast(`סווגו ${all.length}${res.autoClassified ? ` ועוד ${res.autoClassified}` : ''}`, { action: 'ביטול', ms: 8000, onAction: async () => { await res.undo(); await store.putMany('transactions', before); } });
+            toast(`סווגו ${all.length}${res.autoClassified ? ` ועוד ${res.autoClassified}` : ''}`, { privateText: 'התקציב הועבר למחזור הזה', action: 'ביטול', ms: 8000, onAction: async () => { await res.undo(); await store.putMany('transactions', before); } });
           } }, `אישור כל ההצעות (${acceptable.length})`) : null)),
     ];
     for (const { g, sug } of withSuggestion) {
