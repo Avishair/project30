@@ -5,6 +5,7 @@ import * as P from '../app/js/core/plan.js';
 import * as F from '../app/js/core/finance.js';
 import * as I from '../app/js/core/importer.js';
 import { diagnose } from '../app/js/core/health.js';
+import * as R from '../app/js/core/rules.js';
 import { defaultSettings } from '../app/js/core/model.js';
 
 const rows = []; let failed = 0;
@@ -222,6 +223,21 @@ const cardMethods = [{ id: 'bank', type: 'bank' }, { id: 'card', type: 'credit' 
   // two possible categories: no guess, a question instead
   const two = run(csv(['15/12/2026,סופר קרוספיט,7003,90,,']), []);
   check('U4 two possible categories: no guess', [null, true], [two.candidates[0].tx.categoryId || null, !!two.candidates[0].tx.needsReview]);
+}
+
+// ---- Wording: an end-of-cycle target out of reach is not an uncovered charge ----
+// balance 1,000, floor 0, target 1,500 for 25.12: gap 500 by the target, the bank limit is not crossed.
+{
+  const st = base({ balance: 1000, limit: 0, categories: [{ id: 'fun', name: 'בילויים', group: 'variable', budget: 800 }],
+    plan: approvedPlan({ targets: [{ key: KEY, end: 1500, date: '2026-12-25' }] }) });
+  const c = cap(st);
+  check('W target out of reach: gap 500 by the target', [500, 'target'], [c.gap, c.binding?.kind]);
+  const r02 = R.evaluate(st, TODAY).find((x) => x.ruleId === 'R02');
+  check('W no "uncovered charges" warning when only the target is missed', false, !!r02);
+  // balance -100 with floor 0: the bank line is crossed -> R02 with 100 missing
+  const st2 = base({ balance: -100, limit: 0, categories: [{ id: 'fun', name: 'בילויים', group: 'variable', budget: 800 }] });
+  const r2 = R.evaluate(st2, TODAY).find((x) => x.ruleId === 'R02');
+  check('W bank limit crossed: R02 says 100 missing', true, !!r2 && /100/.test(r2.finding));
 }
 
 for (const r of rows) console.log(r.join('  '));

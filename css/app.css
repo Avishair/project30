@@ -866,3 +866,20 @@ body.privacy[data-pv-scope="content"] .pv-block::after { content: ''; visibility
 /* personal lines that appear on settings screens too (health check): hidden in privacy mode everywhere */
 body.privacy .pv-any { visibility: hidden; position: relative; display: block; }
 body.privacy .pv-any::after { content: ''; visibility: visible; position: absolute; right: 0; left: 30%; top: 50%; height: 10px; transform: translateY(-50%); border-radius: 99px; background: var(--skel); }
+
+/* Home, distilled (1.5.0 acceptance): one number, short caveats, two figures, the cycle, the next step */
+.fin-say { font-size: 15px; line-height: 1.45; color: var(--text); margin: 0 0 4px; max-width: 34ch; }
+.fin-say.warn { color: var(--red); font-weight: 600; }
+.fin .amount.est { color: var(--text-2); }
+.fin-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; border-top: 1px solid var(--divider); margin-top: 20px; padding-top: 16px; }
+.fin-pair .k { font-size: 14px; color: var(--text-2); }
+.fin-pair .v { font-size: clamp(22px, 6.6vw, 28px); font-weight: 700; margin-top: 4px; white-space: nowrap; letter-spacing: -.01em; }
+.fin-pair .v.vtext { font-size: clamp(17px, 4.8vw, 20px); white-space: normal; line-height: 1.25; }
+.fin-pair .cell:nth-child(2) { text-align: left; }
+.fin-pair .fin-meta2 { margin-top: 2px; }
+.fin-how { margin: 10px 0 0; font-size: 14px; }
+.next-step { display: flex; align-items: center; gap: 12px; margin-top: 18px; padding: 14px 16px; border-radius: 8px; background: var(--surface); border: 1px solid var(--divider);
+  color: var(--text); text-decoration: none; font-size: 15px; font-weight: 600; line-height: 1.4; }
+.next-step.calm { font-weight: 400; color: var(--text-2); background: none; border-style: dashed; }
+.hsec.cyc .fin-pair { margin-top: 4px; }
+@media (min-width: 960px) { .fin-say { max-width: 46ch; } }

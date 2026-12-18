@@ -44,12 +44,16 @@ export const RULES = [
       return item(this, { title: 'צריך לאמת את היתרה לפני שאחשב כמה אפשר להוציא', finding: `${b.text}.`, why: 'מספר על יתרה לא עדכנית או עם כפילות פתוחה יכול להטעות. אימות אחד מרוכז מספיק.',
         action: { type: 'open', label: b.action, href: b.code === 'stale' ? '#/fin/import' : '#/fin/tx?filter=review' }, confidence: 'גבוהה' });
     } },
-  { id: 'R02', version: 1, sources: ['S4'], urgency: 'safety', needs: ['balance', 'salary'], successMetric: 'הבסיס לא יורד מתחת לרצפה',
+  { id: 'R02', version: 2, sources: ['S4'], urgency: 'safety', needs: ['balance', 'salary'], successMetric: 'הבסיס לא יורד מתחת לרצפה',
     run(c) {
       if (c.unreliable || !(c.cap.gap > 0)) return null;
-      const d = c.cap.binding?.date;
+      // Only the bank's limit: a target out of reach is not an uncovered charge.
+      const low = (c.cap.series || []).reduce((m, p) => (((p.low ?? p.base) < (m.low ?? m.base)) ? p : m), (c.cap.series || [])[0]);
+      if (!low || (low.low ?? low.base) >= c.cap.floor) return null;
+      const floorGap = Math.round((c.cap.floor - (low.low ?? low.base)) * 100) / 100;
+      const d = low.date;
       const due = c.cap.events.filter((e) => e.type === 'known' && e.date <= d && e.amount < 0).slice(-2);
-      return item(this, { title: `חיובים לא מכוסים עד ${fd(d)}`, finding: `גם בלי הוצאות גמישות, חסרים ${fm(c.cap.gap, { decimals: true })} כדי לא לחצות את מסגרת הבנק.${due.length ? ` חיובים קרובים: ${due.map((e) => `${e.label} ${fm(-e.amount)} (${fd(e.date)})`).join(', ')}.` : ''}`,
+      return item(this, { title: `חיובים לא מכוסים עד ${fd(d)}`, finding: `גם בלי הוצאות גמישות, חסרים ${fm(floorGap, { decimals: true })} כדי לא לחצות את מסגרת הבנק.${due.length ? ` חיובים קרובים: ${due.map((e) => `${e.label} ${fm(-e.amount)} (${fd(e.date)})`).join(', ')}.` : ''}`,
         why: 'עדיף לדעת עכשיו ולבחור: לדחות הוצאה לא דחופה, לבדוק מועד חיוב, או לברר עם הבנק. זה לא אומר שחיוב בוטל.',
         action: { type: 'open', label: 'לראות את הפירוט', href: '#/fin/flow' }, impact: c.cap.gap, confidence: 'גבוהה' });
     } },

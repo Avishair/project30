@@ -39,7 +39,7 @@ async def main():
         await page.goto(URL + '#/home'); await page.wait_for_timeout(700)
         n_recs = await page.locator('.hrow.insight').count()
         check('home shows 1 to 3 recommendations', 1 <= n_recs <= 3, str(n_recs))
-        check('home says what the number is for', await page.locator('.fin:has-text("להוצאות גמישות, אחרי צרכים וחיובים ידועים")').count() == 1)
+        check('home explains the number with two figures: the balance and what leaves it until the salary', await page.locator('.fin .fin-pair .cell').count() == 2 and await page.locator('.fin:has-text("ירד עד המשכורת")').count() == 1)
         await page.click('.fin button:has-text("איך זה חושב")'); await page.wait_for_timeout(600)
         txt = await page.locator('.sheet.open').inner_text()
         check('breakdown in agorot and the habits scenario kept separate', '.' in txt and 'תרחיש נפרד' in txt)
