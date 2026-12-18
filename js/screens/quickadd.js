@@ -152,7 +152,7 @@ export function quickAdd(existing = null, preset = {}) {
         if (Math.abs(sum - tgt) > 0.01) { err.textContent = `סכומי הפיצול (${fmtMoney(sum, { decimals: true })}) צריכים להיות שווים ל-${fmtMoney(tgt, { decimals: true })}`; err.hidden = false; return; }
         out.splits = parts; out.categoryId = parts[0].categoryId;
       } else out.splits = null;
-      out.needsReview = false; // a manual save means the user checked it
+      out.needsReview = false; delete out.autoCat; // a manual save means the user checked it
       const saved = await store.put('transactions', out, { logText: existing ? `עסקה עודכנה: ${out.merchant || fmtMoney(a)}` : null });
       if (recurring.checked && !existing) {
         await store.put('recurring', { id: uid('r'), name: out.merchant || 'הוצאה חוזרת', kind: 'expense', amount: a, day: +out.date.slice(8, 10), everyMonths: 1, startDate: addDays(out.date, 1), methodId, categoryId: out.categoryId, active: true }, { logText: 'נוספה הוצאה חוזרת' });

@@ -7,6 +7,7 @@ import { h, icon, fmtMoney, fmtDate, plant } from '../ui.js';
 import { S, today } from './common.js';
 import { allItems, upcomingItems, taskSheet } from './tasks.js';
 import { visibleInsights } from '../core/insights.js';
+import { reviewSection } from './plan.js';
 
 const M = (v) => h('span', { class: 'money' }, h('bdi', null, fmtMoney(v)));
 const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
@@ -26,7 +27,7 @@ export function renderReview() {
   const postponed = tasks.reduce((a, x) => a + (x.postponements || []).filter((p) => (p.at || 0) >= weekAgo).length, 0);
   const overdue = items.filter((it) => !it.done && !it.cancelled && it.date && it.date < t);
   const bs = F.budgetSummary(state, t);
-  const f = F.freeUntilSalary(state, t, { scenario: 'conservative' });
+  const f = F.freeUntilSalary(state, t, { scenario: 'realistic' });
   const focus = goals.filter((g) => g.status === 'active').sort((a, b) => (a.priority || 99) - (b.priority || 99))[0];
   const fm = focus ? F.goalMetric(focus, state, t) : null;
   const money = focus && (focus.unit === 'money' || ['emergency_fund', 'net_salary', 'gross_salary', 'overdraft'].includes(focus.metricSource));
@@ -74,7 +75,7 @@ export function renderReview() {
   const done = h('a', { class: 'btn-blue', href: '#/home' }, 'סיום סקירה');
   const note = h('p', { class: 'fin-meta2' }, 'הסיכום מחושב מהנתונים שנרשמו בשבעת הימים האחרונים. שום דבר לא נשמר או משתנה בסקירה.');
   if (matchMedia('(min-width: 960px)').matches) {
-    return h('div', { class: 'review-page wide' }, head, h('div', { class: 'mtop' }, hero, h('div', null, attSec, next)), h('div', { class: 'mlower' }, moneySec || h('div'), h('div', null, done, note)));
+    return h('div', { class: 'review-page wide' }, head, h('div', { class: 'mtop' }, hero, h('div', null, attSec, next)), h('div', { class: 'mlower' }, h('div', null, reviewSection(), moneySec), h('div', null, done, note)));
   }
-  return h('div', { class: 'review-page' }, head, hero, attSec, next, moneySec, done, note);
+  return h('div', { class: 'review-page' }, head, hero, attSec, next, reviewSection(), moneySec, done, note);
 }

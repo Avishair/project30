@@ -5,6 +5,8 @@ import { today } from './common.js';
 import { uid } from '../core/model.js';
 import { tabs, allItems, taskRow, taskSheet } from './tasks.js';
 import { saveFile } from '../data/backup.js';
+import * as P from '../core/plan.js';
+import { cycleName } from './plan.js';
 
 const LOG_TYPES = { achievement: 'הישג', initiative: 'יוזמה', feedback: 'פידבק' };
 const REQ_STATUS = { planned: 'מתוכננת', pending: 'ממתינה לתשובה', approved: 'אושרה', partial: 'אושרה חלקית', rejected: 'נדחתה' };
@@ -42,6 +44,7 @@ export function renderCareer(params) {
         sal.currentNet && sal.netTarget ? h('div', { class: 'ch-bar' }, progress(sal.currentNet / sal.netTarget, 'blue'),
           h('div', { class: 'fin-meta2' }, gap > 0 ? ['חסרים ', M(gap), ' נטו בחודש ליעד, ', M(gap * 12), ' בשנה.'] : 'הגעת ליעד הנטו.')) : h('p', { class: 'fin-note ch-bar' }, 'כשיוזנו שכר נוכחי ויעד, תופיע כאן ההתקדמות.'),
         h('a', { class: 'link ch-link', href: '#/settings/general' }, 'עדכון שכר ויעדים')),
+      incomeSim(sal),
       h('section', { class: 'hsec' },
         h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title' }, 'אבני דרך ומשימות'), h('button', { class: 'link', type: 'button', onclick: () => taskSheet(null, { goalId: careerGoals[0]?.id }) }, 'משימה חדשה')),
         open.length ? h('div', { class: 'trows' }, open.slice(0, 10).map((it) => taskRow(it, t)))
@@ -204,4 +207,34 @@ function oppSheet(o0, isCurrent = false) {
       scoreRows, isCurrent ? null : field('הערות', notes),
       h('div', { class: 'btn-row mt' }, h('button', { class: 'btn', type: 'submit' }, 'שמירה'), o0 && !isCurrent ? h('button', { class: 'btn ghost', type: 'button', onclick: async () => { api.close(); await store.trash('career', o0.id); } }, 'מחיקה') : null));
   });
+}
+
+// "What if I earned X": the same plan with another income - budget, overdraft pace, what becomes possible.
+function incomeSim(sal) {
+  const t = today();
+  const state = store.snapshot();
+  const base = P.buildPlan(state, t);
+  if (base.status !== 'ok') return null;
+  const inp = amountInput({ class: 'input', placeholder: String(Math.round(sal.netTarget || base.income.amount + 1000)), 'aria-label': 'הכנסה חודשית לבדיקה' });
+  const out = h('div', { class: 'sim-out', 'aria-live': 'polite' });
+  const M = (v) => h('span', { class: 'money' }, h('bdi', null, fmtMoney(v)));
+  const show = () => {
+    const v = num(inp.value || inp.placeholder);
+    if (!v || v <= 0) return out.replaceChildren();
+    const p = P.buildPlan(state, t, { incomeOverride: v });
+    const diff = v - base.income.amount;
+    out.replaceChildren(
+      h('p', { class: 'fin-note' }, diff >= 0 ? 'עוד ' : 'פחות ', M(Math.abs(diff)), ' בחודש. עם אותו תקציב ריאלי:'),
+      h('div', { class: 'plan4' },
+        h('div', { class: 'cell' }, h('div', { class: 'k' }, 'עודף במחזור'), h('div', { class: 'v' }, M(p.surplus))),
+        h('div', { class: 'cell' }, h('div', { class: 'k' }, p.inOverdraft ? 'לצמצום המינוס' : 'לחיסכון'), h('div', { class: 'v' }, M(p.inOverdraft ? p.reduce : p.save))),
+        h('div', { class: 'cell' }, h('div', { class: 'k' }, 'יציאה מהמינוס'), h('div', { class: 'v vtext' }, p.exit?.already ? 'לא במינוס' : p.exit ? cycleName(p.exit.key) : 'אין עודף'))),
+      base.exit && p.exit && !p.exit.already && base.exit.cycles > p.exit.cycles ? h('p', { class: 'fin-note' }, `מקדים את היציאה מהמינוס ב-${base.exit.cycles - p.exit.cycles} מחזורים.`) : null,
+      p.gap > 0 ? h('p', { class: 'fin-note warn-line' }, 'גם בהכנסה הזו חסרים ', M(p.gap), ' לתקציב ריאלי.') : null);
+  };
+  inp.addEventListener('input', show);
+  show();
+  return h('section', { class: 'hsec' }, h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title' }, 'מה ישתנה עם הכנסה אחרת?')),
+    h('p', { class: 'fin-meta2', style: { marginTop: 0 } }, 'הכנסה היום (בפועל): ', M(base.income.amount), '. הקלד הכנסה חודשית נטו לבדיקה.'),
+    inp, out);
 }

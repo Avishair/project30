@@ -15,7 +15,7 @@ import { CONFIG } from '../config.js';
 import { demoData } from './core/model.js';
 import { todayISO } from './core/dates.js';
 
-export const APP_VERSION = '1.4.1';
+export const APP_VERSION = '1.5.0';
 const root = document.getElementById('app');
 
 // ---------- Boot ----------

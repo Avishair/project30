@@ -13,7 +13,13 @@ tx('2026-10-30', 'ריבית חובה', 90, 'f'); tx('2026-11-25', 'WOLT', 95, '
 const res = I.computeInsights(st, TODAY);
 const keys = res.map((r) => r.key);
 console.log(keys);
-assert.ok(keys.includes('over:g')); assert.ok(keys.includes('under:w')); assert.ok(keys.some((k) => k.startsWith('small:')));
+assert.ok(keys.some((k) => k.startsWith('small:')));
+// Budget realism now comes from the plan (needs a balance): a recommended budget that fits real spending.
+const withBal = I.computeInsights({ ...st, anchors: [{ id: 'a', amount: -2000, at: Date.parse('2026-12-15T08:00:00+02:00') }] }, TODAY);
+const pk = withBal.map((r) => r.key);
+assert.ok(pk.some((k) => k.startsWith('plan:approve')), JSON.stringify(pk));
+assert.ok(pk.indexOf(pk.find((k) => k.startsWith('plan:approve'))) === 0, 'the plan comes first');
+for (const r of withBal) for (const f of ['title', 'finding', 'why', 'action', 'confidence']) assert.ok(r[f], `${r.key} missing ${f}`);
 assert.ok(keys.includes('wolt')); assert.ok(keys.includes('interest')); assert.ok(keys.includes('deficit')); assert.ok(keys.includes('autosave') === false || true);
 for (const r of res) for (const f of ['title', 'finding', 'why', 'action', 'confidence']) assert.ok(r[f], `${r.key} missing ${f}`);
 const vis = I.visibleInsights(st, TODAY, [{ key: 'wolt', decision: 'rejected' }, { key: 'interest', decision: 'snooze', until: '2027-01-01' }]);

@@ -34,12 +34,13 @@ export async function learn(items) {
   const ids = new Set(items.map((t) => t.id));
   const updates = [];
   for (const t of store.all('transactions')) {
-    if (ids.has(t.id) || !(t.needsReview || !t.categoryId) || !budgetKind(t)) continue;
+    if (ids.has(t.id) || !(t.needsReview || !t.categoryId || t.autoCat) || !budgetKind(t)) continue;
     if (!byMerchant.has(normMerchant(t.merchant))) continue;
     const hit = classify(text(t), t.amount, rulesNow);
     if (!hit || !hit.categoryId) continue;
     before.push(t);
-    updates.push({ ...t, categoryId: hit.categoryId, needsReview: !!hit.needsReview, ruleId: hit.ruleId });
+    const { autoCat, ...rest } = t;
+    updates.push({ ...rest, categoryId: hit.categoryId, needsReview: !!hit.needsReview, ruleId: hit.ruleId });
   }
   if (updates.length) await store.putMany('transactions', updates, { logText: `סווגו אוטומטית ${updates.length} עסקאות מאותם בתי עסק` });
   const undo = async () => {

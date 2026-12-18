@@ -30,12 +30,14 @@ async def main():
         await page.evaluate("import('./js/data/store.js').then(async s => { for (const a of s.all('anchors')) await s.put('anchors', { ...a, trashedAt: Date.now() }); await s.put('anchors', { id: 'old', amount: 777, at: Date.now() - 5*86400000 }); })")
         await page.goto(URL + '#/fin/import'); await page.wait_for_timeout(400)
         await page.set_input_files('#imp-file', '/tmp/bal-test.csv'); await page.wait_for_timeout(500)
-        await page.click('text=תצוגה מקדימה'); await page.wait_for_timeout(500)
+        await page.wait_for_timeout(300)
+        if await page.locator('button:has-text("תצוגה מקדימה")').count(): await page.click('text=תצוגה מקדימה')
+        await page.wait_for_timeout(500)
         box = page.locator('text=לעדכן את יתרת העו״ש לפי הקובץ')
         check('preview offers the balance from the file', await box.count() == 1)
         check('the offered balance is the last one in the file', await page.locator('label.check:has-text("4,980")').count() == 1)
         await page.screenshot(path='tests/shots/import-balance.png', full_page=True)
-        await page.click('button:has-text("ייבוא")'); await page.wait_for_timeout(900)
+        await page.click('.card button.btn:text-is("ייבוא")'); await page.wait_for_timeout(900)
         info = json.loads(await page.evaluate("""Promise.all([import('./js/data/store.js'), import('./js/core/finance.js'), import('./js/core/dates.js')]).then(([s, F, D]) => {
           const st = s.snapshot ? s.snapshot() : null;
           const anchors = s.all('anchors'); const a = anchors.sort((x, y) => y.at - x.at)[0];
@@ -52,11 +54,11 @@ async def main():
         check('every imported row is marked as inside the balance', all(info['inc']) and len(info['inc']) == 3, str(info['inc']))
         check('nothing from the file is subtracted again (only later entries are)', info['countedFromFile'] == 0 and info['eb'] == info['expect'], json.dumps({'eb': info['eb'], 'expect': info['expect'], 'fromFile': info['countedFromFile']}))
         await page.goto(URL + '#/home'); await page.wait_for_timeout(600)
-        label = await page.locator('.fin .fin-note').first.inner_text()
+        label = await page.locator('.fin .fin-note:has-text("היתרה מהבנק")').first.inner_text()
         check('home says where the balance came from', 'מהבנק, נכון ל-17.12' in label and 'איך זה חושב' in label, label)
         check('home tags every figure', await page.locator('.fin .src').count() >= 4)
         await page.click('.fin button:has-text("איך זה חושב")'); await page.wait_for_timeout(600)
-        check('the breakdown opens with all four parts', all([await page.locator(f'.explain h3:has-text("{t}")').count() == 1 for t in ['יש עכשיו', 'חיובים שעוד לא ירדו', 'הוצאות משוערות', 'הנקודה הנמוכה']]))
+        check('the breakdown opens with all its parts', all([await page.locator(f'.explain h3:has-text("{t}")').count() == 1 for t in ['אפשר להוציא עד המשכורת', '1. יש עכשיו', 'חיובים שעוד לא ירדו', 'הוצאות צפויות', 'נקודת השפל']]))
         await page.screenshot(path='tests/shots/explain.png', full_page=True)
         await page.keyboard.press('Escape'); await page.wait_for_timeout(400)
         check('the breakdown closes', await page.locator('.sheet.open').count() == 0)
@@ -64,7 +66,9 @@ async def main():
         # re-import the same file: no new rows, but the balance can be refreshed alone
         await page.goto(URL + '#/fin/import'); await page.wait_for_timeout(400)
         await page.set_input_files('#imp-file', '/tmp/bal-test.csv'); await page.wait_for_timeout(500)
-        await page.click('text=תצוגה מקדימה'); await page.wait_for_timeout(500)
+        await page.wait_for_timeout(300)
+        if await page.locator('button:has-text("תצוגה מקדימה")').count(): await page.click('text=תצוגה מקדימה')
+        await page.wait_for_timeout(500)
         check('re-import offers a balance-only update', await page.locator('button:has-text("עדכון היתרה מהקובץ")').count() == 1)
         # undo the import
         await page.goto(URL + '#/fin/import'); await page.wait_for_timeout(400)
@@ -74,7 +78,9 @@ async def main():
         async def preview(path):
             await page.goto(URL + '#/fin/import'); await page.wait_for_timeout(400)
             await page.set_input_files('#imp-file', path); await page.wait_for_timeout(500)
-            await page.click('text=תצוגה מקדימה'); await page.wait_for_timeout(500)
+            await page.wait_for_timeout(300)
+            if await page.locator('button:has-text("תצוגה מקדימה")').count(): await page.click('text=תצוגה מקדימה')
+            await page.wait_for_timeout(500)
         state_js = """Promise.all([import('./js/data/store.js'), import('./js/core/finance.js'), import('./js/core/dates.js')]).then(([s, F, D]) => {
           const state = { settings: s.settings(), transactions: s.all('transactions'), anchors: s.all('anchors'), methods: s.all('methods'), recurring: s.all('recurring'), commitments: s.all('commitments'), categories: s.all('categories'), budgets: {}, marks: {} };
           const a = F.currentAnchor(state); const tz = state.settings.timezone, today = D.todayISO();
@@ -82,7 +88,7 @@ async def main():
           return JSON.stringify({ a, eb: F.estimatedBalance(state, today).balance, fromFile: counted.filter(t => /import/.test(t.source || '')).length, other: Math.round(counted.filter(t => !/import/.test(t.source || '')).reduce((x, t) => x + F.bankEffect(t, state).amount, 0) * 100) / 100, n: state.transactions.length });
         })"""
         # several files on the same day: file 1 again, then an overlapping newer file, then a credit file
-        await preview('/tmp/bal-test.csv'); await page.click('button:has-text("ייבוא")'); await page.wait_for_timeout(900)
+        await preview('/tmp/bal-test.csv'); await page.click('.card button.btn:text-is("ייבוא")'); await page.wait_for_timeout(900)
         s1 = json.loads(await page.evaluate(state_js))
         await preview('/tmp/bal-test.csv')
         check('same file again: no new rows, balance-only update offered', await page.locator('button:has-text("עדכון היתרה מהקובץ")').count() == 1)
@@ -90,14 +96,14 @@ async def main():
         s2 = json.loads(await page.evaluate(state_js))
         check('same file again: nothing added, balance unchanged', s2['n'] == s1['n'] and s2['eb'] == s1['eb'], json.dumps({'n': [s1['n'], s2['n']], 'eb': [s1['eb'], s2['eb']]}))
         await preview('/tmp/bal-test2.csv')
-        check('overlapping file: only the new day is new', await page.locator('button:has-text("ייבוא 1 עסקאות")').count() == 1)
+        check('overlapping file: only the new day is new', await page.locator('.stack .between:has-text("חדשות") >> text="1"').count() == 1)
         check('overlapping file: the bank summary (date and time) is used', await page.locator('label.check:has-text("12:05")').count() == 1 and await page.locator('label.check:has-text("לפי הבנק")').count() == 1)
-        await page.click('button:has-text("ייבוא")'); await page.wait_for_timeout(900)
+        await page.click('.card button.btn:text-is("ייבוא")'); await page.wait_for_timeout(900)
         s3 = json.loads(await page.evaluate(state_js))
         check('overlapping file: balance = the bank figure + only entries not in any file', s3['a']['amount'] == 4930 and s3['a']['asOf'] == '2026-12-18' and s3['a']['asOfTime'] == '12:05' and s3['fromFile'] == 0 and abs(s3['eb'] - (4930 + s3['other'])) < 0.01, json.dumps(s3))
         await preview('/tmp/max-test.csv')
         check('credit file: no balance offer', await page.locator('text=לעדכן את יתרת העו״ש').count() == 0)
-        await page.click('button:has-text("ייבוא")'); await page.wait_for_timeout(900)
+        await page.click('.card button.btn:text-is("ייבוא")'); await page.wait_for_timeout(900)
         s4 = json.loads(await page.evaluate(state_js))
         check('credit file: the balance is untouched', s4['a']['id'] == s3['a']['id'] and s4['eb'] == s3['eb'], json.dumps({'eb': [s3['eb'], s4['eb']]}))
         await preview('/tmp/bal-test.csv')

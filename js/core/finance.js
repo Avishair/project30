@@ -415,6 +415,103 @@ export function nextSalary(state, today) {
   return best;
 }
 
+// ---------- Paid one-off commitments ----------
+// An open commitment is paid when a recorded transaction clearly is that payment: same direction,
+// the same amount, close to the due date, and the same name or category. Unique both ways = certain.
+export function paidCommitments(state, txs) {
+  const close = [], unsure = [];
+  const taken = new Set();
+  for (const c of state.commitments || []) {
+    if (c.status !== 'open') continue;
+    const dir = c.kind === 'income' ? 1 : -1;
+    const amt = Math.round(Number(c.amount) * 100);
+    const around = c.dueDate || (c.createdAt ? isoOfInstant(c.createdAt, state.settings.timezone) : null);
+    const cands = (txs || []).filter((t) => {
+      if (t.trashedAt || taken.has(t.id) || t.commitmentId) return false;
+      const k = KINDS[t.kind]; if (!k) return false;
+      const tdir = Math.sign(k.bank || 0) || (k.budget === 1 ? -1 : 0);
+      if (tdir !== dir) return false;
+      if (Math.round(Number(t.amount) * 100) !== amt) return false;
+      if (around && (t.date < addDays(around, -10) || t.date > addDays(around, 20))) return false;
+      return similarNames(t.merchant, c.name) || (t.categoryId && t.categoryId === c.categoryId);
+    });
+    if (cands.length === 1) { close.push({ commitment: c, tx: cands[0] }); taken.add(cands[0].id); }
+    else if (cands.length > 1) unsure.push({ commitment: c, txs: cands });
+  }
+  return { close, unsure };
+}
+
+export const median = (a) => { if (!a.length) return null; const s = a.slice().sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+// ---------- History ----------
+// Completed cycles with data, newest first. A cycle that started before your data did is
+// used only if at least half of it is covered, scaled to a full cycle.
+export function history(state, today, max = 6) {
+  const sd = state.settings.cycleStartDay;
+  const txs = (state.transactions || []).filter((t) => !t.trashedAt && KINDS[t.kind]?.budget === 1);
+  if (!txs.length) return { cycles: [], dataStart: null };
+  const dataStart = txs.reduce((m, t) => (t.date < m ? t.date : m), txs[0].date);
+  const cur = cycleOf(today, sd);
+  const cycles = [];
+  for (let i = 1; i <= 24 && cycles.length < max; i++) {
+    const c = cycleByKey(shiftCycleKey(cur.key, -i), sd);
+    if (c.end < dataStart) break;
+    const covered = diffDays(c.start < dataStart ? dataStart : c.start, c.end) + 1;
+    const share = covered / c.days;
+    if (share < 0.5) continue;
+    cycles.push({ ...c, scale: 1 / share, partial: share < 1 });
+  }
+  return { cycles, dataStart, current: cur, currentDays: diffDays(cur.start < dataStart ? dataStart : cur.start, today) + 1 };
+}
+
+// Per category: typical spending per cycle (one-off spikes taken out), its range, trend and certainty.
+export function habits(state, today) {
+  const H = history(state, today);
+  const sd = state.settings.cycleStartDay;
+  const { settled } = reimbursementPlan(state);
+  const byCat = new Map();
+  const add = (cat, cyc, s, t) => { if (!byCat.has(cat)) byCat.set(cat, { slices: [] }); byCat.get(cat).slices.push({ cyc, amount: s.amount, tx: t }); };
+  const keys = new Set(H.cycles.map((c) => c.key));
+  for (const t of state.transactions || []) {
+    if (t.trashedAt) continue;
+    for (const s of budgetSlices(t, sd, settled[t.id] || 0)) if (keys.has(s.cycleKey) || s.cycleKey === H.current?.key) add(s.categoryId, s.cycleKey, s, t);
+  }
+  const out = {};
+  for (const c of state.categories || []) {
+    if (c.archived) continue;
+    const sl = byCat.get(c.id)?.slices || [];
+    const past = sl.filter((x) => x.cyc !== H.current?.key);
+    // One-off: much bigger than this category's usual purchase, from a place you do not return to.
+    const amts = past.map((x) => x.amount).filter((a) => a > 0);
+    const usual = median(amts) || 0;
+    const seen = new Map();
+    for (const x of past) { const m = normMerchant(x.tx.merchant); seen.set(m, (seen.get(m) || new Set()).add(x.cyc)); }
+    const oneOffs = past.filter((x) => x.amount > Math.max(3 * usual, 200) && (seen.get(normMerchant(x.tx.merchant))?.size || 0) <= 1 && amts.length >= 4);
+    const oneIds = new Set(oneOffs.map((x) => x.tx.id));
+    const totals = H.cycles.map((cy) => r2(past.filter((x) => x.cyc === cy.key && !oneIds.has(x.tx.id)).reduce((a, x) => a + x.amount, 0) * cy.scale));
+    const full = H.cycles.filter((cy) => !cy.partial).length;
+    const n = H.cycles.length;
+    let typical = n ? median(totals) : null;
+    let certainty = n >= 3 && full >= 2 ? 'high' : n >= 2 ? 'medium' : n === 1 ? 'low' : 'none';
+    // No completed cycle yet: the current one, if it already has two weeks of data.
+    const curSpent = r2(sl.filter((x) => x.cyc === H.current?.key).reduce((a, x) => a + x.amount, 0));
+    if (!n && H.currentDays >= 14 && curSpent > 0) { typical = r2((curSpent / H.currentDays) * H.current.days); certainty = 'low'; }
+    const range = n ? [Math.min(...totals), Math.max(...totals)] : typical != null ? [r2(typical * 0.75), r2(typical * 1.25)] : null;
+    // Trend: the last completed cycle against the ones before it.
+    let spike = null;
+    if (n >= 3) {
+      const earlier = median(totals.slice(1));
+      if (earlier > 50 && totals[0] > earlier * 1.25) spike = { last: totals[0], earlier: r2(earlier) };
+    }
+    // When in the week you usually spend (for spreading the forecast).
+    const wd = [0, 0, 0, 0, 0, 0, 0];
+    for (const x of past) if (!oneIds.has(x.tx.id) && x.amount > 0) wd[dayOfWeek(x.tx.date)] += x.amount;
+    const wsum = wd.reduce((a, b) => a + b, 0);
+    out[c.id] = { typical: typical == null ? null : r2(typical), totals, range, certainty, cycles: n, oneOffs: oneOffs.map((x) => ({ id: x.tx.id, date: x.tx.date, merchant: x.tx.merchant, amount: x.amount })), spike, weekday: past.length >= 20 && wsum > 0 ? wd.map((v) => v / wsum) : null, spentNow: curSpent };
+  }
+  return { ...H, byCategory: out };
+}
+
 // ---------- Forecast ----------
 // Next card charge strictly after a purchase date (e.g. charge day 10: 10.9→10.10, 7.10→10.10).
 export function nextChargeDate(iso, day) {
@@ -502,39 +599,15 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
     for (const [d, a] of Object.entries(byDate)) if (Math.abs(a) >= 0.01) events.push({ date: d, amount: r2(a), label: 'חיוב כרטיס אשראי צפוי (עסקאות שנרשמו)', source: 'card', kind: 'known', note: 'לפי עסקאות האשראי שכבר רשומות' });
   }
 
-  // Estimated consumption. Spending that usually goes on the credit card reaches the bank
-  // only on the card's charge day, so that share is moved there.
-  const factor = (SCENARIOS[scenario] || SCENARIOS.realistic).factor;
+  // Estimated spending until the horizon, per category (see estimateParts). The part that usually
+  // goes on the credit card reaches the bank only on the card's charge day.
   if (includeEstimates) {
-    const linked = new Set((state.categories || []).filter((c) => c.linkedRecurringId).map((c) => c.id));
-    const share = chargeDay ? creditShareByCategory(state, today) : {};
-    let cyc = cycleOf(today, sd);
-    let guard = 0;
     const cardEst = {};
-    while (cyc.start <= horizon && guard++ < 24) {
-      const { items, rollover } = budgetFor(state, cyc.key);
-      const spent = spendingByCategory(state, cyc.key);
-      let remainingNow = 0, remainingCard = 0;
-      for (const c of state.categories || []) {
-        if (c.archived || linked.has(c.id)) continue;
-        const planned = (items[c.id] || 0) + (rollover[c.id] || 0);
-        const rem = Math.max(0, planned - (spent[c.id] || 0));
-        const f = share[c.id] || 0;
-        remainingCard += rem * f; remainingNow += rem * (1 - f);
+    for (const part of estimateParts(state, today, horizon, scenario)) {
+      for (const d of part.days) {
+        if (d.now > 0) events.push({ date: d.date, amount: -d.now / 100, label: 'אומדן הוצאות', source: 'estimate', kind: 'estimate', categoryId: part.categoryId, note: '' });
+        if (d.card > 0 && d.chargeDate <= horizon) cardEst[d.chargeDate] = (cardEst[d.chargeDate] || 0) + d.card;
       }
-      const from = maxISO(cyc.start, today);
-      const to = cyc.end < horizon ? cyc.end : horizon;
-      const daysLeft = diffDays(from, cyc.end) + 1;
-      // Spread in whole agorot so the days add up exactly to the remaining budget.
-      const spread = (total) => { const c = Math.round(total * 100); const base = Math.floor(c / daysLeft); const extra = c - base * daysLeft; return (j) => base + (j < extra ? 1 : 0); };
-      const nowAt = spread(remainingNow * factor), cardAt = spread(remainingCard * factor);
-      let j = 0;
-      for (let d = from; d <= to; d = addDays(d, 1), j++) {
-        const n = nowAt(j), c = cardAt(j);
-        if (n > 0) events.push({ date: d, amount: -n / 100, label: 'אומדן צריכה לפי התקציב', source: 'estimate', kind: 'estimate', note: '' });
-        if (c > 0) { const cd = nextChargeDate(d, chargeDay); if (cd <= horizon) cardEst[cd] = (cardEst[cd] || 0) + c; }
-      }
-      cyc = cycleByKey(shiftCycleKey(cyc.key, 1), sd);
     }
     for (const [d, a] of Object.entries(cardEst)) events.push({ date: d, amount: -a / 100, label: 'אומדן הוצאות באשראי (ביום חיוב הכרטיס)', source: 'estimate', kind: 'estimate', note: '' });
   }
@@ -613,16 +686,18 @@ export function freeUntilSalary(state, today, { extra = [], scenario = 'realisti
   };
 }
 
-// For the "how was this calculated" view only: the estimated spending until `horizon`, per category.
-// Mirrors forecast(): the remaining budget of each cycle, times the scenario factor, spread evenly over
-// the days left; the part that usually goes on the credit card counts only if its charge day is within
-// the horizon. Rounded per category, so the parts can differ from the exact total by a few agorot.
-export function explainEstimate(state, today, horizon, scenario = 'realistic') {
+// Expected spending per category from today to `horizon`, day by day, in agorot.
+// Realistic: your own pace (typical spending per cycle, one-offs out, spread by the weekdays you
+// usually spend on). Where there is no history yet, what is left of the budget, marked as uncertain.
+// Categories linked to a fixed charge are not here: that charge is already a known event.
+// Spending already made this cycle is in the balance and is never counted again.
+export function estimateParts(state, today, horizon, scenario = 'realistic') {
   const factor = (SCENARIOS[scenario] || SCENARIOS.realistic).factor;
   const sd = state.settings.cycleStartDay;
   const chargeDay = Number(state.settings.creditChargeDay) || null;
   const linked = new Set((state.categories || []).filter((c) => c.linkedRecurringId).map((c) => c.id));
   const share = chargeDay ? creditShareByCategory(state, today) : {};
+  const hab = habits(state, today).byCategory;
   const out = [];
   let cyc = cycleOf(today, sd), guard = 0;
   while (cyc.start <= horizon && guard++ < 24) {
@@ -631,21 +706,48 @@ export function explainEstimate(state, today, horizon, scenario = 'realistic') {
     const from = maxISO(cyc.start, today);
     const to = cyc.end < horizon ? cyc.end : horizon;
     const daysLeft = diffDays(from, cyc.end) + 1;
-    let inDays = 0, cardDays = 0;
-    for (let d = from; d <= to; d = addDays(d, 1)) { inDays++; if (chargeDay && nextChargeDate(d, chargeDay) <= horizon) cardDays++; }
     for (const c of state.categories || []) {
       if (c.archived || linked.has(c.id)) continue;
-      const planned = (items[c.id] || 0) + (rollover[c.id] || 0);
-      const used = spent[c.id] || 0;
-      const rem = Math.max(0, planned - used);
-      if (rem <= 0) continue;
+      const hb = hab[c.id];
+      // Fixed categories with no fixed charge behind them follow their budget; variable ones your pace.
+      const byHabit = c.group !== 'fixed' && hb && hb.typical != null && hb.certainty !== 'none';
+      // Total expected for the rest of this cycle.
+      const total = byHabit ? (hb.typical / cyc.days) * daysLeft
+        : Math.max(0, ((items[c.id] || 0) + (rollover[c.id] || 0)) - (spent[c.id] || 0));
+      if (total <= 0) continue;
+      const amount = Math.round(total * factor * 100);
+      // Spread over the days left, by your weekday pattern when known; whole agorot that add up.
+      const days = [];
+      for (let d = from; d <= cyc.end; d = addDays(d, 1)) days.push(d);
+      const wts = days.map((d) => (hb?.weekday ? hb.weekday[dayOfWeek(d)] + 0.02 : 1));
+      const wsum = wts.reduce((x, y) => x + y, 0);
       const f = share[c.id] || 0;
-      const now = rem * (1 - f) * factor * (inDays / daysLeft);
-      const card = rem * f * factor * (cardDays / daysLeft);
-      const cardLater = rem * f * factor * ((inDays - cardDays) / daysLeft);
-      out.push({ cycle: cyc.key, categoryId: c.id, name: c.name, planned: r2(planned), spent: r2(used), remaining: r2(rem), factor, cardShare: f, amount: -r2(now + card), cardAfterHorizon: r2(cardLater) });
+      let given = 0, givenCard = 0;
+      const cardTotal = Math.round(amount * f), nowTotal = amount - cardTotal;
+      const rows = [];
+      days.forEach((d, j) => {
+        const last = j === days.length - 1;
+        const n = last ? nowTotal - given : Math.floor((nowTotal * wts[j]) / wsum);
+        const k = last ? cardTotal - givenCard : Math.floor((cardTotal * wts[j]) / wsum);
+        given += n; givenCard += k;
+        if (d <= to) rows.push({ date: d, now: n, card: k, chargeDate: chargeDay ? nextChargeDate(d, chargeDay) : d });
+      });
+      out.push({ cycle: cyc.key, categoryId: c.id, name: c.name, byHabit, certainty: byHabit ? hb.certainty : 'none', typical: hb?.typical ?? null,
+        planned: r2((items[c.id] || 0) + (rollover[c.id] || 0)), spent: r2(spent[c.id] || 0), factor, cardShare: f, days: rows });
     }
     cyc = cycleByKey(shiftCycleKey(cyc.key, 1), sd);
+  }
+  return out;
+}
+
+// For "how was this calculated": the same parts, summed per category within the horizon.
+export function explainEstimate(state, today, horizon, scenario = 'realistic') {
+  const out = [];
+  for (const p of estimateParts(state, today, horizon, scenario)) {
+    const now = p.days.reduce((a, d) => a + d.now, 0);
+    const card = p.days.reduce((a, d) => a + (d.chargeDate <= horizon ? d.card : 0), 0);
+    const later = p.days.reduce((a, d) => a + (d.chargeDate > horizon ? d.card : 0), 0);
+    out.push({ ...p, days: undefined, amount: -r2((now + card) / 100), cardAfterHorizon: r2(later / 100), remaining: r2(Math.max(0, p.planned - p.spent)) });
   }
   return out.sort((a, b) => a.amount - b.amount);
 }

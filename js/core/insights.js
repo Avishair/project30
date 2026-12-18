@@ -2,6 +2,7 @@
 // Every insight states what was found, the data behind it, the period, why it matters, a possible action,
 // an estimated money effect and how certain it is. Nothing is applied automatically.
 import * as F from './finance.js';
+import * as P from './plan.js';
 import { addDays, dayOfWeek, diffDays } from './dates.js';
 
 const r0 = (n) => Math.round(n);
@@ -26,29 +27,43 @@ export function computeInsights(state, today) {
   const label = (c) => `${F.fmtDate(c.start)}-${F.fmtDate(c.end)}`;
   const period = ncy ? `${F.fmtDate(cycles[ncy - 1].start, { year: true })} - ${F.fmtDate(cycles[0].end, { year: true })} (${ncy} מחזורים)` : '';
 
-  // 1-2. Budget realism per category (repeated over / under)
-  if (ncy >= 2) {
-    for (const cat of state.categories.filter((c) => !c.archived && c.group === 'variable')) {
-      const vals = perCycle.map((p) => ({ spent: p.spent[cat.id] || 0, budget: p.budget[cat.id] || 0 }));
-      const budget = Number(cat.budget) || 0;
-      const avg = vals.reduce((a, v) => a + v.spent, 0) / ncy;
-      const overN = vals.filter((v) => v.budget > 0 && v.spent > v.budget * 1.1).length;
-      const underN = vals.filter((v) => v.budget > 0 && v.spent < v.budget * 0.7).length;
-      if (budget > 0 && overN >= Math.ceil(ncy * 0.66) && avg > budget) {
-        out.push({ key: `over:${cat.id}`, domain: 'כספים', title: `${cat.name}: התקציב לא תואם את המציאות`,
-          finding: `ב-${overN} מתוך ${ncy} המחזורים האחרונים ההוצאה עברה את התקציב. ממוצע: ${F.fmtMoney(avg)} לעומת תקציב של ${F.fmtMoney(budget)}.`,
-          evidence: perCycle.map((p, i) => `${label(p.c)}: ${F.fmtMoney(vals[i].spent)}`).join(' · '), period,
-          why: 'תקציב שנחרג באופן קבוע מאבד את ערכו ככלי, והתחזית לסוף החודש נעשית אופטימית מדי.',
-          action: { type: 'budget', label: `לבחון תקציב ריאלי (~${F.fmtMoney(Math.ceil(avg / 10) * 10)}) או תוכנית צמצום`, categoryId: cat.id, amount: Math.ceil(avg / 10) * 10 },
-          impact: -(avg - budget), confidence: conf(ncy, 2), limits: 'ממוצע פשוט. מחזורים עם עסקאות חסרות מורידים את הדיוק.' });
-      } else if (budget > 0 && avg > 0 && vals.filter((v) => v.spent > 0).length >= Math.ceil(ncy / 2) && underN >= Math.ceil(ncy * 0.66) && avg < budget * 0.7 && budget - avg >= 50) {
-        out.push({ key: `under:${cat.id}`, domain: 'כספים', title: `${cat.name}: נשאר כסף באופן קבוע`,
-          finding: `ב-${underN} מתוך ${ncy} מחזורים ההוצאה הייתה נמוכה ב-30% ומעלה מהתקציב. ממוצע ${F.fmtMoney(avg)} מתוך ${F.fmtMoney(budget)}.`,
-          evidence: perCycle.map((p, i) => `${label(p.c)}: ${F.fmtMoney(vals[i].spent)}`).join(' · '), period,
-          why: 'כסף שמתוקצב ולא נוצל יכול לעבור לקרן הביטחון במקום להתפזר.',
-          action: { type: 'budget', label: `להקטין ל-${F.fmtMoney(Math.ceil(avg / 10) * 10)} ולהעביר את ההפרש לחיסכון`, categoryId: cat.id, amount: Math.ceil(avg / 10) * 10 },
-          impact: budget - avg, confidence: conf(ncy, 2), limits: 'אם חסרים נתונים במחזורים מסוימים, ההוצאה נראית נמוכה מהאמת.' });
-      }
+  // 1-2. The plan: a recommended budget that fits your real spending, the overdraft pace or savings,
+  // a recent jump above your habit, and - when income cannot fund a realistic budget - the gap.
+  const plan = P.buildPlan(state, today);
+  if (plan.status === 'ok') {
+    const changed = plan.rec.filter((r) => r.amount != null && r.amount !== r.current);
+    const approved = state.settings.plan?.approvedAt || 0;
+    const cycStart = F.cycleOf(today, state.settings.cycleStartDay).start;
+    if (changed.length && (!approved || new Date(approved).toISOString().slice(0, 10) < cycStart)) {
+      const delta = changed.reduce((a, r) => a + (r.amount - r.current), 0);
+      out.push({ key: `plan:approve:${F.cycleOf(today, state.settings.cycleStartDay).key}`, domain: 'כספים', title: 'תקציב מומלץ לפי ההוצאות שלך בפועל',
+        finding: `${changed.length} קטגוריות לא תואמות את מה שאתה באמת מוציא. ${changed.slice(0, 3).map((r) => `${r.name}: ${F.fmtMoney(r.current)} → ${F.fmtMoney(r.amount)}`).join(' · ')}.`,
+        evidence: `הכנסה ${F.fmtMoney(plan.income.amount)}, קבועות ${F.fmtMoney(plan.fixed.total)}, תקציב מומלץ ${F.fmtMoney(plan.spend)}.`, period,
+        why: 'תקציב שלא תואם את המציאות נחרג כל חודש ומטשטש את התמונה. ההמלצה שומרת על אוכל, בריאות וקרוספיט, ומשאירה מקום לאיכות חיים.',
+        action: { type: 'open', label: 'לראות ולאשר', href: '#/fin/budget' }, impact: 100000 + Math.abs(delta), confidence: plan.certainty === 'high' ? 'גבוהה' : plan.certainty === 'medium' ? 'בינונית' : 'נמוכה', limits: plan.certainty === 'low' ? 'מעט היסטוריה: ההמלצה ראשונית ותדייק עם הזמן.' : '' });
+    }
+    if (plan.gap > 0) {
+      out.push({ key: 'plan:gap', domain: 'כספים', title: 'ההכנסה לא מכסה תקציב ריאלי',
+        finding: `גם בתקציב שמתאים לחיים שלך חסרים כ-${F.fmtMoney(plan.gap)} בכל מחזור.`, evidence: `הכנסה ${F.fmtMoney(plan.income.amount)} · קבועות ${F.fmtMoney(plan.fixed.total)} · תקציב ${F.fmtMoney(plan.spend)}`, period,
+        why: 'צמצום לבד יסגור את הפער רק על חשבון צרכים בסיסיים. הגדלת הכנסה היא כנראה הדרך העיקרית.',
+        action: { type: 'open', label: 'לבחון את יעד השכר', href: '#/career' }, impact: 90000 + plan.gap, confidence: 'בינונית', limits: '' });
+    } else if (plan.inOverdraft && plan.reduce > 0) {
+      out.push({ key: `plan:reduce:${F.cycleOf(today, state.settings.cycleStartDay).key}`, domain: 'כספים', title: `המינוס יכול לקטון בכ-${F.fmtMoney(plan.reduce)} בכל מחזור`,
+        finding: `בתקציב המומלץ נשאר עודף של ${F.fmtMoney(plan.surplus)}: ${F.fmtMoney(plan.buffer)} כרית לחריגות, והשאר מקטין את המינוס.${plan.exit ? ` יציאה משוערת: ${plan.exit.key}.` : ''}`,
+        evidence: `יעד סוף המחזור (יתרה כלכלית): ${F.fmtMoney(plan.targets[0].end)}`, period,
+        why: 'צמצום המינוס חוסך ריבית ומקרב יציבות. אין צורך להעביר כסף: מספיק לעמוד בתקציב.',
+        action: { type: 'open', label: 'לתוכנית', href: '#/fin/budget' }, impact: plan.reduce, confidence: plan.certainty === 'high' ? 'גבוהה' : 'בינונית', limits: 'תחזית. מתעדכנת עם כל ייבוא.' });
+    } else if (plan.save > 0) {
+      out.push({ key: `plan:save:${F.cycleOf(today, state.settings.cycleStartDay).key}`, domain: 'כספים', title: `אפשר להשאיר בצד ${F.fmtMoney(plan.save)} בכל מחזור`,
+        finding: `אחרי ההוצאות, התקציב והכרית נשאר עודף של ${F.fmtMoney(plan.save)}.`, evidence: '', period,
+        why: 'חיסכון שנכנס מיד אחרי המשכורת לא נשחק במהלך החודש.',
+        action: { type: 'task', label: `הוראת קבע של ${F.fmtMoney(plan.save)} לחיסכון אחרי המשכורת`, title: `לקבוע הוראת קבע של ${Math.round(plan.save)} ₪ לחיסכון` }, impact: plan.save, confidence: 'בינונית', limits: '' });
+    }
+    for (const r of plan.rec.filter((x) => x.spike && x.amount != null && x.amount < x.spike.last)) {
+      out.push({ key: `plan:spike:${r.id}`, domain: 'כספים', title: `${r.name}: עלייה לעומת ההרגל שלך`,
+        finding: `במחזור האחרון ${F.fmtMoney(r.spike.last)}, לעומת כ-${F.fmtMoney(r.spike.earlier)} לפני כן.`, evidence: '', period,
+        why: r.care === 'quality' ? 'זה חלק מאיכות החיים, ולכן ההמלצה היא רק לחזור קרוב להרגל, לא לוותר.' : 'חזרה להרגל הקודם משחררת כסף בלי לשנות את אורח החיים.',
+        action: { type: 'open', label: 'לתוכנית', href: '#/fin/budget' }, impact: r.spike.last - r.amount, confidence: 'בינונית', limits: 'ייתכן שהעלייה זמנית.' });
     }
   }
 
@@ -183,7 +198,9 @@ export function computeInsights(state, today) {
       action: { type: 'task', label: 'לבדוק את השינוי מול הספק', title: `לבדוק עליית מחיר - ${last.merchant}` }, impact: last.amount - prev.amount, confidence: 'בינונית', limits: 'ייתכן שזה חיוב חד-פעמי או הפרש שער.' });
   }
 
-  return out.sort((a, b) => (b.impact || 0) - (a.impact || 0));
+  // The plan already covers the structural deficit and the savings habit: one voice, not two.
+  const res = plan.status === 'ok' ? out.filter((i) => !['deficit', 'autosave'].includes(i.key)) : out;
+  return res.sort((a, b) => (b.impact || 0) - (a.impact || 0));
 }
 
 export function visibleInsights(state, today, decisions) {

@@ -848,3 +848,17 @@ body.privacy[data-pv-scope="content"] .pv-block::after { content: ''; visibility
 .explain .xrow-v { font-size: 14.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .explain .xtotal { border-top: 1px solid var(--divider); margin-top: 4px; padding-top: 10px; font-weight: 700; display: flex; align-items: center; }
 .explain .xtotal .grow { display: flex; align-items: center; gap: 8px; }
+.imp-fig { width: 72px; flex: none; } .imp-fig .p30-fig { width: 72px; }
+/* 1.5.0: the plan */
+.plan h2 { margin-bottom: 6px; }
+.plan4 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); padding: 14px 0; margin: 12px 0; }
+.plan4 .k { font-size: 13px; color: var(--text-2); } .plan4 .v { font-size: clamp(17px, 5vw, 22px); font-weight: 700; margin: 4px 0 6px; white-space: nowrap; }
+.targets { display: flex; gap: 16px; overflow-x: auto; padding: 6px 0 2px; } .targets .tg { flex: none; font-weight: 700; }
+.plan .prow { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--divider); }
+.plan .prow-t { font-weight: 600; font-size: 15px; } .plan .prow-v { text-align: left; font-weight: 700; white-space: nowrap; }
+.src.care-protected { color: #161719; border-color: #161719; } .src.care-quality { color: var(--blue, #2544E6); border-color: currentColor; }
+.formula.f6 { row-gap: 18px; }
+.formula.f6 .cell:nth-child(5) { text-align: center; } .formula.f6 .cell:nth-child(6) { text-align: left; } .formula.f6 .cell:nth-child(4) { text-align: right; }
+.formula .vtext { font-size: clamp(15px, 4.2vw, 18px); white-space: normal; }
+.fin-note.warn-line { color: var(--red); }
+.formula.f6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }

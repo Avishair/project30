@@ -1,3 +1,4 @@
+import { healthSection } from './health.js';
 import { CONFIG } from '../../config.js';
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
@@ -212,6 +213,7 @@ export function renderData() {
   } });
   const demoCount = () => { let n = 0; for (const c of ['methods', 'categories', 'recurring', 'commitments', 'anchors', 'transactions', 'goals']) n += store.all(c, { includeTrashed: true }).filter((x) => x.demo).length; return n; };
   return h('div', null, topbar('נתונים', { back: '#/settings' }),
+    healthSection(),
     h('section', { class: 'card glass' }, h('h2', null, 'נתוני ניסיון'),
       h('p', { class: 'small', style: { marginTop: 0 } }, 'נתונים סינתטיים ומסומנים, לבדיקת החישובים והסנכרון לפני שמזינים מידע אמיתי. כל פריט כזה מסומן "(ניסיון)" ונמחק לגמרי בלחיצה.'),
       h('div', { class: 'btn-row' },
