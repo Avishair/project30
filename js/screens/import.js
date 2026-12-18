@@ -232,9 +232,15 @@ export function renderImport() {
 }
 
 export async function undoImport(batch) {
-  const items = store.all('transactions').filter((t) => t.importBatch === batch);
-  const merged = store.all('transactions').filter((t) => t.importMerge?.batch === batch);
-  const updated = store.all('transactions').filter((t) => t.importUpdate?.batch === batch);
+  // A record edited after the import (here or on another device) is not reverted over: it is kept
+  // and reported, so a newer edit is never lost silently.
+  const at = (store.settings().imports || []).find((i) => i.id === batch)?.at || 0;
+  const edited = (t) => at && (t.updatedAt || 0) > at + 5000;
+  const all = store.all('transactions');
+  const conflicts = all.filter((t) => (t.importBatch === batch || t.importMerge?.batch === batch || t.importUpdate?.batch === batch) && edited(t));
+  const items = all.filter((t) => t.importBatch === batch && !edited(t));
+  const merged = all.filter((t) => t.importMerge?.batch === batch && !edited(t));
+  const updated = all.filter((t) => t.importUpdate?.batch === batch && !edited(t));
   const now = Date.now();
   const revert = (t) => { const { importUpdate, ...out } = t; for (const [f, [had, v]] of Object.entries(importUpdate.prev)) { if (had) out[f] = v; else delete out[f]; } return out; };
   if (updated.length) await store.putMany('transactions', updated.map(revert));
@@ -243,5 +249,6 @@ export async function undoImport(batch) {
   await store.putMany('transactions', [...items.map((t) => ({ ...t, trashedAt: now })), ...merged.map(unmergeImported)], { logText: `בוטל ייבוא ${batch}` });
   const s = store.settings();
   await store.put('settings', { ...s, imports: (s.imports || []).filter((i) => i.id !== batch) });
-  toast(`${items.length} עסקאות הוסרו (נמצאות בסל)`);
+  toast(`${items.length} עסקאות הוסרו (נמצאות בסל)${conflicts.length ? `. ${conflicts.length} נערכו אחרי הייבוא ולא שונו: כדאי לבדוק אותן` : ''}`, { ms: conflicts.length ? 10000 : 4000 });
+  return { removed: items.length, conflicts: conflicts.map((t) => t.id) };
 }

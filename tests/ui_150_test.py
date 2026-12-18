@@ -43,6 +43,20 @@ async def main():
         await page.click('.fin button:has-text("איך זה חושב")'); await page.wait_for_timeout(600)
         txt = await page.locator('.sheet.open').inner_text()
         check('breakdown in agorot and the habits scenario kept separate', '.' in txt and 'תרחיש נפרד' in txt)
+        await page.keyboard.press('Escape'); await page.wait_for_timeout(300)
+        # undo after a newer edit: the edited record is kept and reported
+        open('/tmp/u150.csv', 'w', encoding='utf-8').write('תאריך,תיאור,בחובה,בזכות\n16/12/2026,ספר,55.00,\n17/12/2026,קפה,12.00,\n')
+        await page.goto(URL + '#/fin/import'); await page.wait_for_timeout(400); await page.set_input_files('#imp-file', '/tmp/u150.csv'); await page.wait_for_timeout(700)
+        if await page.locator('button:has-text("תצוגה מקדימה")').count(): await page.click('text=תצוגה מקדימה'); await page.wait_for_timeout(500)
+        await page.click('.card button.btn:text-is("ייבוא")'); await page.wait_for_timeout(900)
+        await page.wait_for_timeout(5200)
+        res = json.loads(await page.evaluate("""Promise.all([import('./js/data/store.js'), import('./js/screens/import.js')]).then(async ([s, im]) => {
+          const b = s.settings().imports[0].id; const t = s.all('transactions').find(x => x.importBatch === b && x.merchant === 'ספר');
+          await s.put('transactions', { ...t, note: 'עריכה אחרי הייבוא' });
+          const r = await im.undoImport(b); const kept = s.get('transactions', t.id);
+          return JSON.stringify({ r, kept: !!kept && !kept.trashedAt && kept.note });
+        })"""))
+        check('undo does not overwrite an edit made after the import; it reports it', res['r']['conflicts'] and res['kept'] == 'עריכה אחרי הייבוא' and res['r']['removed'] == 1, json.dumps(res, ensure_ascii=False))
         check('no request leaves the device (no AI service, no analytics)', hosts <= {'localhost:8765'}, ', '.join(sorted(hosts)))
         check('no page errors', not errs, '; '.join(errs[:3]))
         await b.close()
