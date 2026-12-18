@@ -3,6 +3,7 @@ sw.js
 assets/botanical/goals.png
 assets/botanical/home.png
 assets/botanical/menu.png
+assets/botanical/purchase.png
 assets/botanical/success.png
 config.js
 css/app.css

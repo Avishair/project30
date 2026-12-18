@@ -52,9 +52,9 @@ async def main():
         found2 = await page.locator('text=קיוסק בדיקה').count()
         # afford check
         await page.goto(URL + '#/fin/afford'); await page.wait_for_timeout(300)
-        await page.fill('input.amount', '250'); await page.wait_for_timeout(300)
+        await page.fill('.amount-big', '250'); await page.wait_for_selector('.verdict3')
         await page.screenshot(path='tests/shots/05-afford.png', full_page=True)
-        verdict = await page.locator('.notice').first.inner_text()
+        verdict = await page.locator('.verdict3 .v-title').inner_text()
         # lock & unlock with recovery key
         await page.goto(URL + '#/settings/security'); await page.click('button:has-text("נעילה עכשיו")')
         await page.wait_for_selector('text=פתיחת הנתונים')
