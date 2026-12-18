@@ -343,13 +343,13 @@ export function bankBalance(rows, header) {
 }
 
 // Turn raw rows into candidate transactions. No storage side effects.
-export function buildCandidates(rows, { header, source, methodId, methodsByType = {}, rules, existing, anchorDate, recurring = [] }) {
+export function buildCandidates(rows, { header, source, methodId, methodsByType = {}, rules, existing, anchorDate, recurring = [], categories = [] }) {
   const rulesCats = null;
   const map = header.map;
   const out = [];
   const errors = [];
   const seenInFile = {};
-  const learned = learnFrom(existing || [], recurring || [], rulesCats);
+  const learned = learnFrom(existing || [], recurring || [], categories || []);
   // Manual entries that an imported row may be the same purchase as.
   const manual = (existing || []).filter((t) => !t.trashedAt && t.source !== 'import' && !t.fingerprint && !t.importMerge);
   const claimed = new Set();
@@ -452,6 +452,9 @@ export function buildCandidates(rows, { header, source, methodId, methodsByType 
         else if (amount < MATERIAL) { tx.autoCat = 'small'; tx.needsReview = false; }
       }
     }
+    // A temporary row (often only "לאומי דביט") gets its real name and category from the next file:
+    // nothing to ask about now. It still counts in the balance and spending.
+    if (tx.pending && tx.needsReview && !(tx.possibleDupOf || []).length) { tx.needsReview = false; tx.awaitsFinal = true; }
     let fp = fingerprint(tx);
     seenInFile[fp] = (seenInFile[fp] || 0) + 1;
     fp = `${fp}#${seenInFile[fp]}`;
@@ -494,11 +497,11 @@ export function buildCandidates(rows, { header, source, methodId, methodsByType 
 
 // ---------- Estimated classification from your own history ----------
 const MATERIAL = 500; // a transfer below this is not worth stopping for
-export function learnFrom(existing, recurring = []) {
+export function learnFrom(existing, recurring = [], categories = []) {
   const byMerchant = new Map(), byIssuer = new Map(), kindByMerchant = new Map(), names = [];
   const bump = (map, k, v) => { if (!k) return; const m = map.get(k) || new Map(); m.set(v, (m.get(v) || 0) + 1); map.set(k, m); };
   for (const t of existing) {
-    if (t.trashedAt || !t.categoryId || t.autoCat === 'issuer' || t.autoCat === 'similar') continue;
+    if (t.trashedAt || !t.categoryId || t.autoCat === 'issuer' || t.autoCat === 'similar' || t.autoCat === 'name') continue;
     if (t.kind === 'expense' || t.kind === 'refund') {
       const nm = normMerchant(t.merchant);
       bump(byMerchant, nm, t.categoryId);
@@ -510,7 +513,9 @@ export function learnFrom(existing, recurring = []) {
   const top = (m, minN, minShare) => { if (!m) return null; let best = null, n = 0; for (const [v, c] of m) { n += c; if (!best || c > best[1]) best = [v, c]; } return best && best[1] >= minN && best[1] / n >= minShare ? best[0] : null; };
   // Fixed charges you set up (rent, a loan): a bank row with the same amount and a similar name is that charge.
   const fixed = (recurring || []).filter((r) => r.active && r.kind !== 'income' && r.categoryId).map((r) => ({ name: r.name, amount: Math.round(Number(r.amount) * 100), categoryId: r.categoryId }));
-  return { byMerchant, byIssuer, kindByMerchant, names, top, fixed };
+  // Your own spending categories by name: the last resort when there is no history yet (a first import).
+  const cats = (categories || []).filter((c) => !c.archived && c.group !== 'fixed' && !c.linkedRecurringId).map((c) => ({ id: c.id, name: c.name }));
+  return { byMerchant, byIssuer, kindByMerchant, names, top, fixed, cats };
 }
 function guess(tx, L) {
   const fx = (L.fixed || []).find((r) => r.amount === Math.round(tx.amount * 100) && similarNames(r.name, tx.merchant));
@@ -520,6 +525,13 @@ function guess(tx, L) {
   if (tx.issuerCategory) { const c = L.top(L.byIssuer.get(tx.issuerCategory), 2, 0.6); if (c) return { categoryId: c, how: 'issuer' }; }
   const sim = L.names.filter((x) => similarNames(x.m, tx.merchant));
   if (sim.length) { const cnt = new Map(); for (const x of sim) cnt.set(x.c, (cnt.get(x.c) || 0) + 1); const best = [...cnt].sort((a, b) => b[1] - a[1])[0]; if (best[1] / sim.length >= 0.7) return { categoryId: best[0], how: 'similar' }; }
+  // No history: one of your categories whose name matches the shop or the card company's category.
+  // Only a single clear match counts; it is marked as estimated, like every guess.
+  for (const text of [tx.merchant, tx.issuerCategory]) {
+    if (!text) continue;
+    const hits = (L.cats || []).filter((c) => similarNames(c.name, text));
+    if (hits.length === 1) return { categoryId: hits[0].id, how: 'name' };
+  }
   return null;
 }
 
@@ -556,6 +568,10 @@ export function reconcile(cands, existing, methodsByType = {}) {
   const pair = (c, t, how) => { used.add(t.id); c.pairedWith = t; c.how = how; };
   const free = (c) => !c.pairedWith;
   const sameCard = (a, b) => !a.card || !b.card || a.card === b.card;
+  // Without a shared reference, two different specific merchant names are two different purchases
+  // (Max rows have no reference). A name may change only from a generic or temporary one.
+  const namesAgree = (a, b) => (a.ref && b.ref && String(a.ref) === String(b.ref)) || isPendingRec(a) || isPendingRec(b) || genericName(a.merchant) || genericName(b.merchant)
+    || normMerchant(a.merchant) === normMerchant(b.merchant) || similarNames(a.merchant, b.merchant);
   // 1. reference
   for (const c of cands) {
     if (!c.tx.ref) continue;
@@ -572,7 +588,7 @@ export function reconcile(cands, existing, methodsByType = {}) {
     // the best-looking pairs first: same name, then same card, then anything compatible
     const score = (c, t) => (normMerchant(c.tx.merchant) === normMerchant(t.merchant) ? 4 : similarNames(c.tx.merchant, t.merchant) ? 2 : 0) + (c.tx.card && c.tx.card === t.card ? 1 : 0);
     const opts = [];
-    for (const c of cs) for (const t of pool) if (sameCard(c.tx, t) && !(c.tx.ref && t.ref && c.tx.ref !== t.ref)) opts.push({ c, t, s: score(c, t) });
+    for (const c of cs) for (const t of pool) if (sameCard(c.tx, t) && !(c.tx.ref && t.ref && c.tx.ref !== t.ref) && namesAgree(c.tx, t)) opts.push({ c, t, s: score(c, t) });
     opts.sort((a, b) => b.s - a.s);
     for (const o of opts) if (free(o.c) && !used.has(o.t.id)) pair(o.c, o.t, 'same');
   }
@@ -584,7 +600,7 @@ export function reconcile(cands, existing, methodsByType = {}) {
   const orphans = [];
   for (const list of byMethod.values()) for (const t of list) if (!used.has(t.id) && (isPendingRec(t) || inRange(dOf(t)))) orphans.push(t);
   // Two different bank references are two different transactions, whatever the date and amount.
-  const near = (a, b) => cents(a.amount) === cents(b.amount) && dirOf(a) === dirOf(b) && acct(a.methodId) === acct(b.methodId) && Math.abs(diffDays(dOf(a), dOf(b))) <= 3 && sameCard(a, b) && !(a.ref && b.ref && String(a.ref) !== String(b.ref));
+  const near = (a, b) => cents(a.amount) === cents(b.amount) && dirOf(a) === dirOf(b) && acct(a.methodId) === acct(b.methodId) && Math.abs(diffDays(dOf(a), dOf(b))) <= 3 && sameCard(a, b) && !(a.ref && b.ref && String(a.ref) !== String(b.ref)) && namesAgree(a, b);
   for (const t of orphans) {
     const cs = freeCands.filter((c) => free(c) && near(c.tx, t));
     if (!cs.length) continue;
@@ -623,6 +639,9 @@ function updatePatch(t, n) {
   if (n.date !== (t.importedDate || t.date)) { if (t.importedDate) set('importedDate', n.date); else set('date', n.date); }
   if (isPendingRec(t) && !n.pending) { p.pending = false; if (/תנועות היום/.test(t.note || '')) p.note = String(t.note).replace(/\*?\s*תנועות היום/, '').trim(); }
   if (!t.issuerCategory && n.issuerCategory) set('issuerCategory', n.issuerCategory);
+  // A record with no category of yours (empty, or only estimated) takes the new row's classification.
+  if ((!t.categoryId || t.autoCat) && n.categoryId && n.categoryId !== t.categoryId) { set('categoryId', n.categoryId); p.autoCat = n.autoCat || null; }
+  if (t.awaitsFinal && !n.pending) { p.awaitsFinal = false; if (t.needsReview !== !!n.needsReview) p.needsReview = !!n.needsReview; }
   return p;
 }
 

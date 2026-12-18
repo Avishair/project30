@@ -167,6 +167,63 @@ const cardMethods = [{ id: 'bank', type: 'bank' }, { id: 'card', type: 'credit' 
   check('9C target without a date: checked on 04.01 (600 - 500 = 100)', [100, '2027-01-04'], [cap(st).amount, cap(st).binding?.date]);
 }
 
+// ---- QA round 2, A. Card freshness is the data's date, not the import time ----
+// A card file whose data ends 01.10, imported today (18.12): still 78 days old -> no number.
+{
+  const st = base({ methods: cardMethods, imports: [{ id: 'b', source: 'bank', from: '2026-06-01', to: '2026-12-17', at: NOW }, { id: 'c', source: 'credit', from: '2026-06-01', to: '2026-10-01', at: NOW }] });
+  const c = cap(st);
+  check('A old card data imported today: still blocked', ['blocked', null, true], [c.status, c.amount, (c.blockers || []).some((b) => b.code === 'card' && /78/.test(b.text))]);
+  // the same file with data up to 15.12: fresh (3 days), the number is given
+  st.settings.imports[1].to = '2026-12-15';
+  const f = cap(st);
+  check('A card data true for 15.12: not blocked', false, (f.blockers || []).some((b) => b.code === 'card'));
+}
+
+// ---- QA round 2, B. Max rows without a reference: same amount, day and card, different shops ----
+{
+  const maxRow = (merchant, date = '2026-12-12') => ({ kind: 'expense', amount: 42.9, date, merchant, card: '1234', methodId: 'card' });
+  const existing = [{ id: 'm1', ...maxRow('קפה לנדוור'), source: 'import' }];
+  // same day: two different shops are two purchases
+  const same = [{ tx: maxRow('סופר יוחננוף'), include: true }];
+  I.reconcile(same, existing, { credit: 'card' });
+  check('B same day, different specific shops: not merged', [null, true], [same[0].pairedWith?.id || null, same[0].include]);
+  // moved stage (file runs 10.12-14.12, so the existing row is inside its dates): still not merged
+  const moved = [{ tx: maxRow('סופר יוחננוף', '2026-12-13'), include: true }, { tx: { ...maxRow('דלק פז', '2026-12-10'), amount: 200 }, include: true }, { tx: { ...maxRow('מאפייה', '2026-12-14'), amount: 18 }, include: true }];
+  I.reconcile(moved, existing, { credit: 'card' });
+  check('B moved stage, different specific shops: not merged', null, moved[0].pairedWith?.id || null);
+  // control: the same shop on the same day is still recognised as the same purchase
+  const ctl = [{ tx: maxRow('קפה לנדוור'), include: true }];
+  I.reconcile(ctl, existing, { credit: 'card' });
+  check('B control: same shop, same day: matched', 'm1', ctl[0].pairedWith?.id || null);
+  // control: a temporary row that gets its final name is still matched
+  const pend = [{ id: 'm2', ...maxRow('עסקה בתהליך קליטה'), pending: true, source: 'import' }];
+  const fin = [{ tx: maxRow('קפה לנדוור'), include: true }];
+  I.reconcile(fin, pend, { credit: 'card' });
+  check('B control: temporary row gets its final name: matched', 'm2', fin[0].pairedWith?.id || null);
+}
+
+// ---- Usability: less work for the user ----
+{
+  const H = 'תאריך,תיאור,אסמכתא,בחובה,בזכות,הערה';
+  const csv = (l) => [H, ...l].join('\n');
+  const cats = [{ id: 'cf', name: 'קרוספיט', group: 'variable' }, { id: 'food', name: 'סופר ומכולת', group: 'variable' }];
+  const run = (c, ex) => { const r = I.parseDelimited(c); return I.buildCandidates(r, { header: I.detectHeader(r), source: 'bank', methodId: 'bank', methodsByType: { bank: 'bank', debit: 'debit' }, rules: [], existing: ex, categories: cats }); };
+  // a temporary row ("לאומי דביט", today's movements) is not something to ask about
+  const first = run(csv(['18/12/2026,לאומי דביט,,212.40,,* תנועות היום']), []);
+  check('U1 temporary row: imported, no question', [true, false], [first.candidates[0].include, !!first.candidates[0].tx.needsReview]);
+  // its final row brings the name and a category of yours that matches it
+  const db = first.candidates.map((c, i) => ({ ...c.tx, id: 'p' + i, source: 'import' }));
+  const second = run(csv(['18/12/2026,קרוספיט תל אביב,7001,212.40,,']), db);
+  const up = second.candidates[0];
+  check('U2 final row updates the temporary one: name and category', ['update', 'קרוספיט תל אביב', 'cf', false], [up.action, up.patch?.merchant, up.patch?.categoryId, up.patch?.pending]);
+  // first import, no history: one clear match to your own category names is used (marked as estimated)
+  const fresh = run(csv(['15/12/2026,קרוספיט רמת גן,7002,450,,']), []);
+  check('U3 first import, no history: category by your category name, estimated', ['cf', 'name', false], [fresh.candidates[0].tx.categoryId, fresh.candidates[0].tx.autoCat, !!fresh.candidates[0].tx.needsReview]);
+  // two possible categories: no guess, a question instead
+  const two = run(csv(['15/12/2026,סופר קרוספיט,7003,90,,']), []);
+  check('U4 two possible categories: no guess', [null, true], [two.candidates[0].tx.categoryId || null, !!two.candidates[0].tx.needsReview]);
+}
+
 for (const r of rows) console.log(r.join('  '));
 console.log(`\n${rows.length - failed} passed, ${failed} failed`);
 if (failed) process.exit(1);

@@ -65,10 +65,12 @@ export function renderSuggestions() {
     h('div', { class: 'btn-row mt' },
       h('button', { class: 'btn small', onclick: () => act(ins) }, ins.action?.type === 'budget' ? 'לפתוח את התקציב' : ins.action?.type === 'goal' ? 'להפוך למטרה' : ['open', 'explain', 'link', 'knowledge'].includes(ins.action?.type) ? ins.action.label : ins.action?.type === 'experiment' ? 'להפוך לניסוי' : 'להפוך למשימה'),
       ins.topic && ins.action?.type !== 'knowledge' ? h('button', { class: 'btn small ghost', onclick: () => openKnowledge(ins.topic) }, 'למה זה חשוב?') : null,
-      h('button', { class: 'btn small secondary', onclick: async () => { await decide(ins, 'accepted'); toast('סומן כמקובל, בלי פעולה נוספת'); } }, 'מקובל'),
-      h('button', { class: 'btn small secondary', onclick: () => reasonThen(ins, 'snooze', 'להזכיר מאוחר יותר') }, 'אחר כך'),
-      h('button', { class: 'btn small secondary', onclick: () => reasonThen(ins, 'rejected', 'דחיית ההמלצה') }, 'דחייה'),
-      h('button', { class: 'btn small ghost', onclick: () => reasonThen(ins, 'irrelevant', 'לא רלוונטית') }, 'לא רלוונטי')));
+      // Few choices, one tap each. Information needs no decision: "הבנתי" only. A suggestion to act:
+      // later (in two weeks), or not for me (a reason is optional). It stays quiet until its facts change.
+      ins.urgency >= 2
+        ? h('button', { class: 'btn small secondary', onclick: async () => { await decide(ins, 'accepted'); toast('לא יוצג שוב, אלא אם המצב ישתנה'); } }, 'הבנתי')
+        : [h('button', { class: 'btn small secondary', onclick: async () => { await decide(ins, 'snooze', { until: addDays(today(), 14) }); toast('יוצג שוב בעוד שבועיים'); } }, 'אחר כך'),
+          h('button', { class: 'btn small ghost', onclick: () => reasonThen(ins, 'rejected', 'לא מתאים לי') }, 'לא מתאים לי')]));
   const hist = decisions.slice().sort((a, b) => b.at - a.at);
   return h('div', null,
     topbar('המלצות', { sub: 'מה המערכת למדה ממך - ההחלטה שלך' }),

@@ -178,6 +178,8 @@ export const RULES = [
     run(c) {
       const p = c.plan;
       if (c.unreliable || p.status !== 'ok' || p.surplus <= 0) return null;
+      // Already approved for this cycle: nothing left to do here.
+      if ((c.state.settings.plan?.keys || []).includes(c.cur.key)) return null;
       const k = `R15:${c.cur.key}`;
       if (p.inOverdraft && p.reduce > 0) return item(this, { key: k, pool: 'surplus', title: `המינוס יכול לקטון בכ-${fm(p.reduce)} בכל מחזור`, finding: `בתקציב המומלץ נשאר עודף של ${fm(p.surplus)}${p.buffer ? `: ${fm(p.buffer)} מרווח לאי-ודאות, והשאר מקטין את המינוס` : ', וכולו מקטין את המינוס'}.`,
         why: 'אין צורך להעביר כסף: מספיק לעמוד בתקציב. זה נבדל מכסף שכבר נחסך.', action: { type: 'open', label: 'לתוכנית', href: '#/fin/budget' }, impact: p.reduce, confidence: CONF[p.certainty === 'high' ? 'high' : 'low'] });
@@ -371,7 +373,7 @@ export function visible(state, today, decisions) {
     if (!d) return true;
     if (d.decision === 'snooze') return d.until && d.until <= today;
     if (x.urgency === URG.safety) return d.at < Date.now() - 86400000; // safety: back after a day, not lost
-    if (d.decision === 'rejected' || d.decision === 'irrelevant') return d.hash && d.hash !== factsHash(x);
+    if (d.decision === 'rejected' || d.decision === 'irrelevant' || (d.decision === 'accepted' && x.urgency >= URG.info)) return d.hash && d.hash !== factsHash(x);
     return false;
   });
 }

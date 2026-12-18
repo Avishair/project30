@@ -66,7 +66,7 @@ export function renderImport() {
     const st = S();
     const anchor = F.currentAnchor(st);
     const methodsByType = {}; for (const m of st.methods) if (!methodsByType[m.type]) methodsByType[m.type] = m.id;
-    preview = buildCandidates(rows, { header, source, methodId, methodsByType, rules: st.rules, existing: st.transactions, recurring: st.recurring, anchorDate: anchor && source === 'bank' ? F.anchorDateOf(anchor, st.settings.timezone) : null });
+    preview = buildCandidates(rows, { header, source, methodId, methodsByType, rules: st.rules, existing: st.transactions, recurring: st.recurring, categories: st.categories, anchorDate: anchor && source === 'bank' ? F.anchorDateOf(anchor, st.settings.timezone) : null });
     fileBal = source === 'bank' ? bankBalance(rows, header) : null;
     if (fileBal && !fileBal.error) {
       // Never replace a newer balance with an older one. Same day without a time: ask (unchecked).

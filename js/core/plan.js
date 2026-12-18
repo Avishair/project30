@@ -271,13 +271,13 @@ export function spendingCapacity(state, today, plan = buildPlan(state, today), {
     ageHours = Math.max(0, (now - when) / 3600000);
     if (ageHours > STALE_HOURS) blockers.push({ code: 'stale', text: `היתרה האחרונה מלפני ${Math.round(ageHours / 24)} ימים`, action: 'ייבוא קובץ עדכני מהבנק' });
   }
-  // The card: purchases since the last card data are unknown. No card data at all, or older than
-  // CARD_STALE_DAYS, stops the number; older than a week is said.
+  // The card: purchases since the last card data are unknown. Freshness is the date the data is true
+  // for (the last day the card data really covers), never the moment a file was imported: an old file
+  // imported today is still old. No card data at all, or older than CARD_STALE_DAYS, stops the number.
   const cov = coverage(state);
   if (cov.required?.includes('card')) {
     const src = cov.sources.card;
-    const lastAt = src ? Math.max(src.lastImportAt || 0, src.to ? Date.parse(`${src.to}T23:59:00+02:00`) : 0) : 0;
-    const cardDays = lastAt ? Math.floor((now - lastAt) / 86400000) : null;
+    const cardDays = src && src.to ? Math.max(0, diffDays(src.to, today)) : null; // calendar days
     if (cardDays == null) blockers.push({ code: 'card', text: 'אין עדיין נתונים מכרטיס האשראי', action: 'ייבוא קובץ מחברת האשראי' });
     else if (cardDays > CARD_STALE_DAYS) blockers.push({ code: 'card', text: `נתוני האשראי מלפני ${cardDays} ימים`, action: 'ייבוא קובץ עדכני מחברת האשראי' });
     else if (cardDays > 7) notes.push({ code: 'card', text: `נתוני האשראי מלפני ${cardDays} ימים: רכישות מאז לא נספרו` });

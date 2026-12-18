@@ -120,7 +120,10 @@ async def main():
             await page.set_input_files('#imp-file', path); await page.wait_for_timeout(900)
             if await page.locator('button:has-text("תצוגה מקדימה")').count(): await page.click('text=תצוגה מקדימה'); await page.wait_for_timeout(600)
             btn = page.locator('.card button.btn:text-is("ייבוא"), .card button.btn:text-is("עדכון היתרה מהקובץ")').first
+            tag = path.split('/')[-1].split('.')[0]
+            await page.screenshot(path=f'tests/shots/journey-imp-{tag}-preview.png', full_page=True)
             await btn.click(); await page.wait_for_timeout(1500)
+            await page.screenshot(path=f'tests/shots/journey-imp-{tag}-summary.png', full_page=True)
             return await page.locator('.card h2').first.inner_text()
         S = lambda: page.evaluate(STATE)
 

@@ -21,6 +21,9 @@ export function planSection() {
       h('p', { class: 'tiny muted' }, 'ברגע שהנתון החסר ייכנס (ייבוא קובץ מהבנק מעדכן את היתרה; המשכורת מוגדרת בהתחייבויות), התוכנית תיבנה לבד.'));
   }
   const approved = state.settings.plan || null;
+  // The number on the home screen waits for an approved plan for this cycle, so the button is always
+  // there until this cycle is covered, even when the budget already matches the recommendation.
+  const coversNow = !!approved && (approved.keys || []).includes(cycleOf(today(), state.settings.cycleStartDay).key);
   const rows = p.rec;
   const changed = rows.filter((r) => r.amount != null && r.amount !== r.current);
   const four = h('div', { class: 'plan4' },
@@ -59,13 +62,13 @@ export function planSection() {
     h('p', { class: 'tiny muted', style: { marginTop: 0 } }, 'לפי ההוצאות שלך בפועל. מוגנות (אוכל, בריאות, קרוספיט) לא יורדות מתחת למה שאתה באמת מוציא. איכות חיים נשארת ריאלית.'),
     recList,
     h('div', { class: 'btn-row mt' },
-      changed.length || p.options.length > 1 ? h('button', { class: 'btn', onclick: () => approve(p, choice) }, approved ? 'אישור התוכנית המעודכנת' : 'אישור התוכנית') : h('span', { class: 'small muted' }, 'התקציב הנוכחי כבר תואם להמלצה.'),
+      !coversNow || changed.length || p.options.length > 1 ? h('button', { class: 'btn', onclick: () => approve(p, choice) }, coversNow ? 'אישור התוכנית המעודכנת' : 'אישור התוכנית') : h('span', { class: 'small muted' }, 'התוכנית מאושרת, והתקציב תואם להמלצה.'),
       approved?.prev ? h('button', { class: 'btn secondary', onclick: () => undo() }, 'ביטול האישור האחרון') : null),
     approved ? h('p', { class: 'tiny muted' }, `אושר ב-${new Date(approved.approvedAt).toLocaleDateString('he-IL')}.`) : null);
 }
 function cell(k, v, tag) { return h('div', { class: 'cell' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, M(v)), srcTag(tag)); }
 
-async function approve(p, choice = 'efficient') {
+export async function approve(p, choice = 'efficient', { stay = false } = {}) {
   const t = today();
   const key = cycleOf(t, store.settings().cycleStartDay).key;
   const keys = [key, shiftCycleKey(key, 1)];
@@ -84,7 +87,7 @@ async function approve(p, choice = 'efficient') {
   const record = { approvedAt: Date.now(), keys, option: choice, bankEnd: fu.status === 'ok' ? fu.endBalance : null, items: Object.fromEntries(p.rec.filter((r) => r.amount != null).map((r) => [r.id, r.amount])), targets: p.targets, reduce: p.reduce, buffer: p.buffer, save: p.save, surplus: p.surplus, exit: p.exit?.key || null, prev };
   await store.put('settings', { ...s, plan: record, planHistory: [{ ...record, prev: undefined }, ...(s.planHistory || [])].slice(0, 24) });
   toast('התוכנית אושרה. התקציב עודכן.', { plant: 'success', action: 'ביטול', ms: 9000, onAction: () => undo() });
-  location.hash = '#/fin/budget?t=' + Date.now();
+  location.hash = (stay ? location.hash.split('?')[0] || '#/home' : '#/fin/budget') + '?t=' + Date.now();
 }
 
 async function undo() {
