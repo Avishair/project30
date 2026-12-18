@@ -57,7 +57,7 @@ export const RULES = [
         why: 'עדיף לדעת עכשיו ולבחור: לדחות הוצאה לא דחופה, לבדוק מועד חיוב, או לברר עם הבנק. זה לא אומר שחיוב בוטל.',
         action: { type: 'open', label: 'לראות את הפירוט', href: '#/fin/flow' }, impact: c.cap.gap, confidence: 'גבוהה' });
     } },
-  { id: 'R03', version: 1, sources: ['S3', 'S4', 'S9'], urgency: 'action', needs: ['balance', 'salary', 'budget'], successMetric: 'ההוצאה הגמישה נשארת בתוך כושר ההוצאה',
+  { id: 'R03', version: 2, sources: ['S3', 'S4', 'S9'], urgency: 'info', needs: ['balance', 'salary', 'budget'], successMetric: 'ההוצאה הגמישה נשארת בתוך כושר ההוצאה',
     run(c) {
       // also before a plan is approved: then the figure is the labelled estimate
       if (c.unreliable || !['ok', 'estimate'].includes(c.cap.status) || c.cap.gap > 0) return null;

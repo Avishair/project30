@@ -30,17 +30,16 @@ function base({ balance = 200, limit = 10000, categories, plan = approvedPlan(),
 }
 const cap = (st) => P.spendingCapacity(st, TODAY, P.buildPlan(st, TODAY), { now: NOW });
 
-// ---- 1. Overdraft use is judged after the spending; no approved plan; planning floor vs bank limit ----
+// ---- 1. The figure is what is recommended, not the most the overdraft allows (decision 18.12) ----
 // balance 200, essentials 100 (budget), flexible 800, bank limit 10,000.
-// Lowest point before spending: 200 - 100 = 100. U = min(G 800, H 100 + 10,000) = 800.
-// After spending 800 the account reaches 100 - 800 = -700: that is overdraft use and must be said.
+// Known charges and essentials keep the account >= 0 (lowest 100), so spending more would only create
+// new debt: the floor is 0. U = min(G 800, 100 - 0) = 100, free money, no overdraft use.
 {
   const c = cap(base());
-  check('1a U = 800 with the bank limit as the floor', 800, c.amount);
+  check('1a U = 100: free money only, not 800 via the bank limit', [100, 'free', null], [c.amount, c.mode, c.usesOverdraft]);
   check('1a essentials until the salary = 100', 100, c.essentialsTotal);
-  check('1a overdraft use after spending: -700', -700, c.usesOverdraft);
   const n = cap(base({ plan: null }));
-  check('1b no approved plan: no safe number, a labelled estimate of 800', ['estimate', null, 800], [n.status, n.amount, n.estimate]);
+  check('1b no approved plan: no safe number, a labelled estimate of 100', ['estimate', null, 100], [n.status, n.amount, n.estimate]);
   // approved planning floor 0 (stricter than the bank): H = 100 - 0 = 100 -> U = 100, no overdraft use
   const f0 = cap(base({ plan: approvedPlan({ floor: 0 }) }));
   check('1c approved planning floor 0: U = 100, floor 0, bank limit kept apart', [100, 0, -10000, 'plan', null], [f0.amount, f0.floor, f0.bankFloor, f0.floorBy, f0.usesOverdraft]);
@@ -100,9 +99,9 @@ const cardMethods = [{ id: 'bank', type: 'bank' }, { id: 'card', type: 'credit' 
   check('5 plan: missing, the essential named', ['missing', true], [p.status, (p.missing || []).some((m) => m.includes('סופר'))]);
   const c = cap(st);
   check('5 capacity: missing, no number', ['missing', null], [c.status, c.amount]);
-  // with a budget for it, it is known again: U = 800 (200 - 50 = 150 above a -10,000 floor)
+  // with a budget for it, it is known again: lowest 200 - 50 = 150, floor 0 -> U = 150
   const ok = cap(base({ categories: [{ id: 'food', name: 'סופר', group: 'variable', budget: 50 }, { id: 'fun', name: 'בילויים', group: 'variable', budget: 800 }] }));
-  check('5 same with a budget: a number again', ['ok', 800], [ok.status, ok.amount]);
+  check('5 same with a budget: a number again', ['ok', 150], [ok.status, ok.amount]);
 }
 
 // ---- 6. A charge and a credit on the same day ----
@@ -238,6 +237,16 @@ const cardMethods = [{ id: 'bank', type: 'bank' }, { id: 'card', type: 'credit' 
   const st2 = base({ balance: -100, limit: 0, categories: [{ id: 'fun', name: 'בילויים', group: 'variable', budget: 800 }] });
   const r2 = R.evaluate(st2, TODAY).find((x) => x.ruleId === 'R02');
   check('W bank limit crossed: R02 says 100 missing', true, !!r2 && /100/.test(r2.finding));
+}
+
+// ---- Already in overdraft: the exit plan's target decides, not "nothing" and not the bank limit ----
+// balance -2,000, limit 10,000, essentials 100, flexible 800; approved target for the day before the
+// salary (04.01): -2,500 (economic = bank here, no card). Base at 04.01: -2,100.
+// Room to the target: -2,100 - (-2,500) = 400; room to the bank limit: 7,900. U = min(800, 400) = 400.
+{
+  const st = base({ balance: -2000, plan: approvedPlan({ targets: [{ key: KEY, end: -2500, date: '2027-01-04' }] }) });
+  const c = cap(st);
+  check('O in overdraft: U 400 by the exit plan target (not 0, not 800)', [400, 'plan', 'target'], [c.amount, c.mode, c.binding?.kind]);
 }
 
 for (const r of rows) console.log(r.join('  '));

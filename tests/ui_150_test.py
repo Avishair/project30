@@ -37,8 +37,12 @@ async def main():
         check('"only this time" teaches no rule', rules == 0, str(rules))
         # home
         await page.goto(URL + '#/home'); await page.wait_for_timeout(700)
-        n_recs = await page.locator('.hrow.insight').count()
-        check('home shows 1 to 3 recommendations', 1 <= n_recs <= 3, str(n_recs))
+        # decision 18.12: one "next step" line (an action, or a calm "nothing"), actions and information kept apart
+        n_next = await page.locator('.next-step').count()
+        calm = await page.locator('.next-step.calm').count()
+        n_more = await page.locator('section[aria-labelledby="h-att"] .hrow').count()
+        info_dots = await page.locator('section[aria-labelledby="h-ins"] .dot-i').count()
+        check('home: one next-step line; no "nothing to do" next to other actions; information has no action markers', n_next == 1 and not (calm and n_more) and n_more <= 3 and info_dots == 0, json.dumps([n_next, calm, n_more, info_dots]))
         check('home explains the number with two figures: the balance and what leaves it until the salary', await page.locator('.fin .fin-pair .cell').count() == 2 and await page.locator('.fin:has-text("ירד עד המשכורת")').count() == 1)
         await page.click('.fin button:has-text("איך זה חושב")'); await page.wait_for_timeout(600)
         txt = await page.locator('.sheet.open').inner_text()

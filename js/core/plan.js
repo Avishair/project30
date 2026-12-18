@@ -325,7 +325,15 @@ export function spendingCapacity(state, today, plan = buildPlan(state, today), {
   // ---- F(t): the approved planning floor, never below the bank's verified limit ----
   const limit = Number(state.settings.overdraftLimit) || 0;
   const bankFloor = -toC(limit);
-  const planFloor = approved && approved.floor != null && approved.floor !== '' && Number.isFinite(Number(approved.floor)) ? toC(approved.floor) : null;
+  // The overdraft limit is not money (Avishai, 18.12): the figure is what is recommended, not the most the
+  // bank allows. When the known charges and essentials keep the account at or above zero until the salary,
+  // the floor is zero: spending more would only create new debt. When the account goes below zero anyway
+  // (already in overdraft, or charges before the salary), the approved plan's end-of-cycle target - which
+  // carries the overdraft reduction - decides, with the bank's limit as the hard line.
+  let planFloor = approved && approved.floor != null && approved.floor !== '' && Number.isFinite(Number(approved.floor)) ? toC(approved.floor) : null;
+  const minLow = series.reduce((m, p) => Math.min(m, p.low), Infinity);
+  const noDebtNeeded = minLow >= 0;
+  if (planFloor == null && noDebtNeeded) planFloor = 0;
   const floor = planFloor == null ? bankFloor : Math.max(planFloor, bankFloor);
   // ---- target at its own date: the approved plan's target (economic balance), converted to the bank ----
   let targetBank = null, targetEcon = null;
@@ -360,6 +368,8 @@ export function spendingCapacity(state, today, plan = buildPlan(state, today), {
     H: fromC(r.H), gap: fromC(r.gap), binding: r.binding, G: fromC(G), limitBy: r.binding?.kind || 'budget',
     series: series.map((p) => ({ date: p.date, base: fromC(p.base), low: fromC(p.low) })), events: events.map((e) => ({ ...e, amount: fromC(e.cents) })),
     floor: fromC(floor), bankFloor: fromC(bankFloor), planFloor: planFloor == null ? null : fromC(planFloor), floorBy: planFloor != null && planFloor > bankFloor ? 'plan' : 'bank',
+    // what kind of money the figure is: free money from the balance, or spending inside the overdraft exit plan
+    mode: noDebtNeeded ? 'free' : 'plan',
     limit, T, salary, targetDate: tDate, horizon: end, extended: end > T, sensitivity,
     targetEcon: targetEcon == null ? null : fromC(targetEcon), targetBank: targetBank == null ? null : fromC(targetBank),
     essentials: essentials.map((x) => ({ ...x, amount: fromC(x.cents) })), essentialsTotal: fromC(essentialsCents),

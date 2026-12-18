@@ -50,7 +50,8 @@ export function openExplain() {
       cap.events.filter((e) => e.type === 'known').map((e) => line(e.label || 'חיוב', e.amount, `${fmtDate(e.date)} · ידוע`)),
       cap.essentials.map((x) => line(`${x.name}: צפוי עד המשכורת`, -x.amount, x.byHabit ? 'לפי הקצב שלך · צורך חיוני' : 'לפי התקציב · צורך חיוני')),
       total('הבסיס ביום האחרון לפני המשכורת', cap.series[cap.series.length - 1].base, srcTag('calc')),
-      cap.floorBy === 'plan' ? line('רצפה: גבול התכנון שאישרת', cap.floor, `מסגרת הבנק (${fmtMoney(cap.bankFloor)}) היא מגבלה נפרדת`) : line('רצפה: מסגרת הבנק', cap.floor, 'המסגרת לא נספרת ככסף; זה הגבול שאסור לחצות'),
+      cap.mode === 'free' && cap.floor === 0 ? line('רצפה: אפס, בלי מינוס', 0, `החיובים והצרכים עד המשכורת לא דורשים מינוס, ולכן ההמלצה לא יוצרת חוב חדש. מסגרת הבנק (${fmtMoney(cap.bankFloor)}) לא נספרת ככסף`)
+      : cap.floorBy === 'plan' ? line('רצפה: גבול התכנון שאישרת', cap.floor, `מסגרת הבנק (${fmtMoney(cap.bankFloor)}) היא מגבלה נפרדת`) : line('רצפה: מסגרת הבנק', cap.floor, 'המסגרת לא נספרת ככסף; זה הגבול שאסור לחצות'),
       cap.targetBank != null ? line('יעד סוף המחזור (שאישרת)', cap.targetEcon, `ביתרה כלכלית; בעו״ש: ${fmtMoney(cap.targetBank, { decimals: true })}`) : h('p', { class: 'fin-meta2' }, 'אין יעד סוף מחזור מאושר, ולכן נבדקת רק הרצפה.'),
       line('המרווח הקטן ביותר מעל הרצפה או היעד', cap.H, cap.binding?.date ? `ב-${fmtDate(cap.binding.date)}` : ''),
       line('יתרת התקציב הגמיש', cap.G, cap.rows.filter((r) => r.care !== 'protected' && r.left > 0).map((r) => `${r.name} ${fmtMoney(r.left)}`).join(' · ')),
