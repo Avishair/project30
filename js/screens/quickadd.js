@@ -1,6 +1,6 @@
 // Quick expense entry + full transaction editor (same sheet).
 import * as store from '../data/store.js';
-import { KINDS, normMerchant, classify, methodType, occurrences, occurrenceKey, recurringTouchesBank } from '../core/finance.js';
+import { KINDS, normMerchant, classify, methodType, occurrences, occurrenceKey, recurringTouchesBank, bankEffect, currentAnchor, anchorDateOf, anchorLabel } from '../core/finance.js';
 import { addDays } from '../core/dates.js';
 import { h, openSheet, field, input, amountInput, select, seg, toast, num, fmtMoney, fmtDate, confirmDialog } from '../ui.js';
 import { S, today, catOptions, withNewCategory } from './common.js';
@@ -65,9 +65,10 @@ export function quickAdd(existing = null, preset = {}) {
     merchant.addEventListener('blur', suggest);
 
     let methodTouched = false;
+    let onMethod = () => {};
     let methodId = tx.methodId;
     const methodBox = h('div');
-    const setMethod = (id) => { methodId = id; methodBox.replaceChildren(seg(state.methods.map((m) => [m.id, m.name]), methodId, (v) => { methodId = v; methodTouched = true; updateCredit(); })); updateCredit(); };
+    const setMethod = (id) => { methodId = id; methodBox.replaceChildren(seg(state.methods.map((m) => [m.id, m.name]), methodId, (v) => { methodId = v; methodTouched = true; updateCredit(); onMethod(); })); updateCredit(); onMethod(); };
     const kindSel = select(Object.entries(KINDS).map(([k, v]) => [k, v.label]), tx.kind);
     const date = input({ type: 'date', value: tx.date });
     const note = input({ value: tx.note || '', placeholder: 'אופציונלי' });
@@ -103,6 +104,30 @@ export function quickAdd(existing = null, preset = {}) {
     function updateCredit() { creditBox.hidden = methodType(state, methodId) !== 'credit'; }
     setMethod(methodId);
 
+    // Is this money movement already inside the balance? Asked only when it could be: it goes
+    // through the bank account and its date is on or before the day of the saved balance.
+    // Guessing here is what made amounts count twice, so the user answers.
+    const anchor = currentAnchor(state);
+    let inBal = existing && typeof existing.bankIncluded === 'boolean' ? (existing.bankIncluded ? 'yes' : 'no') : null;
+    const inBalBox = h('div', { class: 'field', hidden: true });
+    const needsInBal = () => {
+      if (!anchor || existing?.source?.includes('import')) return false;
+      const probe = { kind: kindSel.value, methodId, amount: 1, date: date.value || today() };
+      const e = bankEffect(probe, state);
+      return !!e && e.date <= anchorDateOf(anchor, state.settings.timezone) && (!existing || (existing.createdAt || 0) > anchor.at || typeof existing.bankIncluded === 'boolean');
+    };
+    const drawInBal = () => {
+      const show = needsInBal();
+      inBalBox.hidden = !show;
+      if (show) inBalBox.replaceChildren(h('span', null, `כבר ירד מהחשבון? (היתרה ${anchorLabel(anchor, state.settings.timezone)})`),
+        seg([['yes', 'כן, כלול ביתרה'], ['no', 'עוד לא ירד']], inBal, (v) => { inBal = v; err.hidden = true; }),
+        h('div', { class: 'tiny muted', style: { margin: '6px 4px 0' } }, 'כך הסכום לא יורד מהיתרה פעמיים.'));
+    };
+    date.addEventListener('change', drawInBal);
+    kindSel.addEventListener('change', drawInBal);
+    onMethod = drawInBal;
+    drawInBal();
+
     const err = h('div', { class: 'notice red', role: 'alert', hidden: true, style: { marginBottom: '12px' } });
     const save = async () => {
       const a = num(amount.value);
@@ -115,6 +140,10 @@ export function quickAdd(existing = null, preset = {}) {
         chargeDate: chargeDate.value || null, personalShare: sh,
       };
       if (methodType(state, methodId) !== 'credit') { out.installments = 1; out.chargeDate = null; }
+      if (needsInBal()) {
+        if (!inBal) { err.textContent = 'נא לסמן אם הסכום כבר ירד מהחשבון'; err.hidden = false; inBalBox.scrollIntoView({ block: 'center' }); return; }
+        out.bankIncluded = inBal === 'yes'; out.inBalAt = Date.now();
+      }
       if (splits.length) {
         const parts = splits.map((s) => ({ categoryId: s.categoryId, amount: num(s.amount) })).filter((s) => s.categoryId && s.amount);
         const sum = parts.reduce((x, s) => x + s.amount, 0);
@@ -142,7 +171,7 @@ export function quickAdd(existing = null, preset = {}) {
       field('בית עסק / תיאור', merchant), dl,
       h('div', { class: 'field' }, h('span', null, 'קטגוריה'), chipsBox, h('div', { style: { marginTop: '8px' } }, catSel), hint),
       h('div', { class: 'field' }, h('span', null, 'אמצעי תשלום'), methodBox),
-      creditBox,
+      creditBox, inBalBox,
       h('details', { class: 'more', open: existing ? true : null },
         h('summary', null, 'פרטים נוספים'),
         field('תאריך', date),

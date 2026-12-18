@@ -48,6 +48,7 @@ js/screens/import.js
 js/screens/index.js
 js/screens/more.js
 js/screens/quickadd.js
+js/screens/explain.js
 js/screens/review.js
 js/screens/smart.js
 js/screens/suggestions.js

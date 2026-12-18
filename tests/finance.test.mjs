@@ -485,7 +485,7 @@ const leumiUp = [LEUMI_HDR,
   ['17/12/2026', '17/12/2026', 'מקס איט', '4', '1000', '', '5000']];
 await test('file balance: oldest-first file gives the last balance and date', () => {
   const hd = I.detectHeader(leumiUp);
-  assert.deepEqual(I.bankBalance(leumiUp, hd), { amount: 5000, date: '2026-12-17', checked: 3 });
+  const r = I.bankBalance(leumiUp, hd); assert.equal(r.amount, 5000); assert.equal(r.date, '2026-12-17'); assert.equal(r.checked, 3); assert.equal(r.from, 'rows');
 });
 await test('file balance: newest-first file gives the same answer', () => {
   const down = [LEUMI_HDR, ...leumiUp.slice(1).reverse()];
@@ -494,7 +494,17 @@ await test('file balance: newest-first file gives the same answer', () => {
 });
 await test('file balance: numbers that do not add up give no balance', () => {
   const bad = leumiUp.map((r) => r.slice()); bad[3][6] = '9999';
-  assert.equal(I.bankBalance(bad, I.detectHeader(bad)), null);
+  assert.equal(I.bankBalance(bad, I.detectHeader(bad)).error, 'rows');
+});
+const withSummary = (rowsTable, bal, when) => [['בנק לאומי | תנועות בחשבון'], [], ['יתרה', 'מסגרת האשראי', 'תאריך נכונות'], [bal, '₪ 10,000.00', when], ['* כולל תנועות היום'], [], ...rowsTable];
+await test('file balance: the bank summary block gives the balance with its date and time', () => {
+  const rows = withSummary([LEUMI_HDR, ...leumiUp.slice(1).reverse()], '‎₪ 5,000.00', '2026-12-18 12:05:00');
+  const r = I.bankBalance(rows, I.detectHeader(rows));
+  assert.equal(r.amount, 5000); assert.equal(r.date, '2026-12-18'); assert.equal(r.time, '12:05'); assert.equal(r.from, 'summary');
+});
+await test('file balance: summary that disagrees with the rows gives no balance', () => {
+  const rows = withSummary([LEUMI_HDR, ...leumiUp.slice(1)], '₪ 4,000.00', '2026-12-18 12:05:00');
+  assert.equal(I.bankBalance(rows, I.detectHeader(rows)).error, 'mismatch');
 });
 await test('file balance: credit file (no balance column) gives none', () => {
   const max = [['תאריך עסקה', 'שם בית העסק', 'סכום חיוב'], ['16/12/2026', 'קפה', '20']];
@@ -533,6 +543,31 @@ await test('typed balance: behaviour unchanged (same-day entries by time)', () =
     { id: 'b2', kind: 'expense', amount: 20, methodId: 'debit', date: TODAY, createdAt: anchorAt + 1000 },
   ];
   assert.equal(F.estimatedBalance(s, TODAY).balance, 480);
+});
+
+await test('explain: per-category estimate adds up to the forecast estimate', () => {
+  const s = baseState({ settings: { creditChargeDay: 10 } });
+  s.transactions = [{ id: 'c1', kind: 'expense', amount: 300, methodId: 'credit', categoryId: 'food', date: '2026-12-01' }, { id: 'c2', kind: 'expense', amount: 100, methodId: 'debit', categoryId: 'food', date: '2026-12-02' }];
+  const f = F.freeUntilSalary(s, TODAY, { scenario: 'conservative' });
+  const parts = F.explainEstimate(s, TODAY, '2027-01-04', 'conservative');
+  const sum = parts.reduce((a, x) => a + x.amount, 0);
+  assert.ok(Math.abs(sum - f.estimate) < 1, `${sum} vs ${f.estimate}`);
+});
+await test('explain: movements since the balance are listed and add up', () => {
+  const s = baseState();
+  s.transactions = [{ id: 'x1', kind: 'expense', amount: 30, methodId: 'debit', date: TODAY, createdAt: anchorAt + 5 }, { id: 'x2', kind: 'income', amount: 100, methodId: 'bank', date: TODAY, createdAt: anchorAt + 6 }];
+  const eb = F.estimatedBalance(s, TODAY);
+  assert.equal(eb.movements.length, 2);
+  assert.equal(eb.anchor.amount + eb.movements.reduce((a, m) => a + m.amount, 0), eb.balance);
+});
+await test('explicit answer wins: a manual entry marked "already out" is not subtracted again', () => {
+  const s = baseState();
+  s.transactions = [{ id: 'y1', kind: 'expense', amount: 50, methodId: 'debit', date: TODAY, createdAt: anchorAt + 5, bankIncluded: true }, { id: 'y2', kind: 'expense', amount: 20, methodId: 'debit', date: '2026-12-14', createdAt: anchorAt + 6, bankIncluded: false }];
+  assert.equal(F.estimatedBalance(s, TODAY).balance, 480);
+});
+await test('labels: where the balance came from', () => {
+  assert.equal(F.anchorLabel({ asOf: '2026-12-17', asOfTime: '12:05', at: 1 }, 'Asia/Jerusalem'), 'מהבנק, נכון ל-17.12 12:05');
+  assert.equal(F.anchorLabel({ at: Date.parse('2026-12-18T12:40:00+02:00') }, 'Asia/Jerusalem'), 'שהקלדת ב-18.12 12:40');
 });
 
 console.log(results.map((r) => r.join('  ')).join('\n'));

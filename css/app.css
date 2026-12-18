@@ -834,3 +834,17 @@ body.privacy[data-pv-scope="content"] .pv-block::after { content: ''; visibility
   .main > div:not(.home):not(.money-page):not(.afford-page):not(.tasks-page):not(.goals-page):not(.review-page):not(.banner-demo) { max-width: 880px; }
   .main > .banner-demo { max-width: none; }
 }
+
+/* 1.4.1: what kind of number it is (bank / calculated / known / forecast), and the calculation breakdown */
+.src { display: inline-block; font-size: 11.5px; line-height: 1.6; font-weight: 500; color: var(--text-2); border: 1px solid var(--divider); border-radius: 99px; padding: 0 7px; white-space: nowrap; vertical-align: middle; }
+.src-bank { color: #161719; border-color: #161719; }
+.src-forecast { border-style: dashed; }
+.formula .src { margin-top: 6px; }
+.fin-meta2 .src { margin-inline-end: 4px; }
+.explain .xsec { border-top: 1px solid var(--divider); padding-top: 14px; margin-top: 16px; }
+.explain .xsec-t { font-size: 16px; font-weight: 700; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+.explain .xrow { display: flex; align-items: flex-start; gap: 12px; padding: 7px 0; }
+.explain .xrow-t { font-size: 14.5px; }
+.explain .xrow-v { font-size: 14.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.explain .xtotal { border-top: 1px solid var(--divider); margin-top: 4px; padding-top: 10px; font-weight: 700; display: flex; align-items: center; }
+.explain .xtotal .grow { display: flex; align-items: center; gap: 8px; }

@@ -4,6 +4,7 @@ import { addDays, addMonths, isoOfInstant, diffDays } from '../core/dates.js';
 import { h, append, money, progress, fmtMoney, fmtDate, fmtInstant, topbar, field, input, amountInput, select, seg, checkbox, openSheet, toast, num, empty, balanceChart, forecastChart, chartWidth, icon, confirmDialog, plant } from '../ui.js';
 import { S, today, catName, methodName, catOptions, methodOptions, navList, withNewCategory, finTabs } from './common.js';
 import { quickAdd } from './quickadd.js';
+import { openExplain, srcTag } from './explain.js';
 import { learn, suggestFor, meaningful } from './smart.js';
 import { uid } from '../core/model.js';
 
@@ -27,13 +28,13 @@ export function renderFinOverview() {
     h('div', { class: 'fin-meta2' }, h('span', { class: 'nw' }, `מחזור מ-${fmtDate(bs.cycle.start)} עד ${fmtDate(bs.cycle.end)}`), sep('·'), h('span', { class: 'nw' }, `יום ${day} מתוך ${bs.cycle.days}`), sep('/'), h('span', { class: 'nw' }, updated))),
     h('a', { class: 'head-cta p30-action', href: '#/fin/afford' }, icon('scale', 20), 'בדיקת רכישה'));
 
-  const eb = f.status === 'ok' ? null : F.estimatedBalance(state, t);
+  const eb = F.estimatedBalance(state, t);
   const balNow = f.status === 'ok' ? f.balance : eb ? eb.balance : null;
-  const balance = h('section', { class: 'bal' }, h('div', { class: 'fin-label' }, 'יתרת עו״ש'),
+  const balance = h('section', { class: 'bal' }, h('div', { class: 'fin-label' }, 'יש עכשיו בעו״ש ', eb ? srcTag(eb.movementsSince ? 'calc' : 'bank') : null),
     h('div', { class: 'bal-row' },
       balNow != null ? h('div', { class: 'bal-amt money' }, h('bdi', null, fmtMoney(balNow))) : h('div', { class: 'fin-missing' }, 'עדיין לא הוזנה יתרה.'),
       h('button', { class: 'link', type: 'button', onclick: () => updateBalance() }, 'עדכון יתרה')),
-    eb ? h('div', { class: 'fin-meta2' }, `${eb.anchor.asOf ? 'לפי קובץ הבנק, נכון ל-' : 'לפי העדכון מ-'}${fmtDate(F.anchorDateOf(eb.anchor, state.settings.timezone))}${eb.movementsSince ? ` ועוד ${eb.movementsSince} תנועות שנרשמו מאז` : ''}`) : null);
+    eb ? h('div', { class: 'fin-meta2' }, `יתרה ${F.anchorLabel(eb.anchor, state.settings.timezone)}${eb.movementsSince ? (eb.movementsSince === 1 ? ', ועוד תנועה אחת שנרשמה מאז' : `, ועוד ${eb.movementsSince} תנועות שנרשמו מאז`) : ''}`) : null);
 
   let forecast;
   if (f.status === 'ok') {
@@ -42,9 +43,10 @@ export function renderFinOverview() {
       h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title' }, 'עד המשכורת'), h('span', { class: 'fin-meta2' }, 'אומדן שמרני')),
       h('div', { class: 'chart-wrap' }, forecastChart(f.series, { marks: [], ink: neg ? '#161719' : '#2544E6', limit: f.limit, width: wide ? 640 : chartWidth(640), height: 220, endLabel: fmtMoney(f.free), aria: `תחזית יתרה מהיום עד המשכורת ב-${fmtDate(f.salaryDate)}` })),
       h('div', { class: 'chart-cap' }, h('span', null, `הזמן משמאל לימין: מהיום עד המשכורת ב-${fmtDate(f.salaryDate)}`), h('a', { class: 'link', href: '#/fin/flow' }, 'לתזרים המלא')),
-      h('div', { class: 'fin-label mt' }, neg ? 'פער צפוי' : 'פנוי צפוי'),
+      h('div', { class: 'fin-label mt' }, 'היתרה הנמוכה הצפויה עד המשכורת ', srcTag('forecast')),
       h('div', { class: `free-amt money${neg ? ' neg' : ''}` }, h('bdi', null, fmtMoney(f.free))),
-      h('p', { class: 'fin-note' }, M(f.balance), ' עו״ש היום, ', M(f.known), ' חיובים ידועים', f.income ? [', ', M(f.income), ' הכנסות צפויות'] : '', ', ', M(f.estimate), ' אומדן הוצאות.', f.lowIsEarlier ? ` הנקודה הנמוכה ב-${fmtDate(f.lowDate)}.` : '', neg ? [' מסגרת המינוס (', M(f.limit), ') לא נספרת.'] : ''));
+      h('p', { class: 'fin-note' }, M(f.balance), ' יש עכשיו, ', M(f.known), ' חיובים שטרם ירדו', f.income ? [', ', M(f.income), ' הכנסות צפויות'] : '', ', ', M(f.estimate), ' הוצאות משוערות.', f.lowIsEarlier ? ` הנקודה הנמוכה ב-${fmtDate(f.lowDate)}.` : '', neg ? [' מסגרת המינוס (', M(f.limit), ') לא נספרת.'] : '', ' ',
+        h('button', { class: 'link', type: 'button', onclick: () => openExplain() }, 'איך זה חושב?')));
   } else {
     forecast = h('section', { class: 'fsec' },
       h('div', { class: 'fin-missing' }, 'אין עדיין מספיק נתונים לחישוב מדויק.'),
@@ -53,7 +55,7 @@ export function renderFinOverview() {
   }
 
   const upcoming = f.status === 'ok' ? f.events.filter((e) => e.kind === 'known' && e.amount < 0 && e.date >= t).sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 5) : [];
-  const charges = upcoming.length ? h('section', { class: 'hsec' }, h('h2', { class: 'hsec-title' }, 'חיובים קרובים'),
+  const charges = upcoming.length ? h('section', { class: 'hsec' }, h('h2', { class: 'hsec-title' }, 'חיובים שעוד לא ירדו ', srcTag('known')),
     h('div', { class: 'rows' }, upcoming.map((e) => h('div', { class: 'erow' },
       h('div', { class: 'grow' }, h('div', { class: 'erow-t' }, e.label), h('div', { class: 'fin-meta2' }, fmtDate(e.date))),
       h('div', { class: 'erow-v money' }, h('bdi', null, fmtMoney(Math.abs(e.amount))))))),
@@ -104,17 +106,24 @@ export function updateBalance() {
     for (const c of state.commitments) if (c.status === 'open' && (!c.dueDate || c.dueDate <= t)) due.push({ type: 'c', id: c.id, label: c.name, amount: c.amount, date: c.dueDate });
     const fc = F.forecast(state, { today: t, horizon: t });
     if (!fc.unknown) for (const e of fc.events) if (e.source === 'recurring') due.push({ type: 'r', id: e.id, label: e.label, amount: Math.abs(e.amount), date: e.id.split('@')[1] });
-    const checks = due.map((d) => ({ d, cb: h('input', { type: 'checkbox' }) }));
+    // Entries you marked "not yet out": did they go out by now?
+    for (const x of state.transactions) if (x.bankIncluded === false && !x.trashedAt && F.bankEffect(x, state) && (x.postDate || x.date) <= t) due.push({ type: 't', id: x.id, label: x.merchant || F.KINDS[x.kind]?.label || 'תנועה', amount: x.amount, date: x.date });
+    // Every charge that was due since the last balance must be answered: already out, or not yet.
+    // Left unanswered, it would silently count a second time.
+    const checks = due.map((d) => { const c = { d, v: null }; c.el = seg([['yes', 'כבר ירד'], ['no', 'עוד לא']], null, (v) => { c.v = v; err.hidden = true; }); return c; });
     const err = h('div', { class: 'notice red', hidden: true });
     return h('form', { onsubmit: async (e) => {
       e.preventDefault();
       let v = num(amt.value);
       if (v == null || Number.isNaN(v)) { err.textContent = 'נא להזין את היתרה כפי שמופיעה בבנק'; err.hidden = false; return; }
       if (neg.checked) v = -Math.abs(v);
+      if (checks.some((c) => !c.v)) { err.textContent = 'נא לסמן לכל חיוב ברשימה אם הוא כבר ירד מהחשבון'; err.hidden = false; return; }
       await store.put('anchors', { id: uid('a'), amount: v, at: Date.now() }, { logText: `עודכנה יתרת עו״ש: ${fmtMoney(v)}` });
-      for (const { d, cb } of checks) {
-        if (!cb.checked) continue;
+      for (const { d, v: ans } of checks) {
+        if (ans === 'no' && d.type === 't') { const x = store.get('transactions', d.id); if (x) await store.put('transactions', { ...x, inBalAt: Date.now() + 1 }); continue; }
+        if (ans !== 'yes') continue;
         if (d.type === 'c') { const c = store.get('commitments', d.id); await store.put('commitments', { ...c, status: 'paid', paidAt: Date.now() }); }
+        else if (d.type === 't') { const x = store.get('transactions', d.id); if (x) await store.put('transactions', { ...x, bankIncluded: true, inBalAt: Date.now() }); }
         else await store.put('marks', { id: d.id, done: true });
       }
       api.close(); toast('היתרה עודכנה', { plant: 'success' });
@@ -123,8 +132,8 @@ export function updateBalance() {
       cur ? h('div', { class: 'small muted mb' }, `היתרה המשוערת כרגע: ${fmtMoney(cur.balance)}`) : null,
       h('div', { class: 'field' }, amt), h('label', { class: 'check' }, neg, h('span', null, 'היתרה במינוס')),
       checks.length ? h('div', { class: 'card glass mt', style: { padding: '12px 14px' } }, h('h2', null, 'מה מאלה כבר ירד מהחשבון?'),
-        h('p', { class: 'tiny muted', style: { marginTop: 0 } }, 'כדי שלא ייספרו פעמיים: סמן חיובים שכבר כלולים ביתרה שהקלדת.'),
-        checks.map(({ d, cb }) => h('label', { class: 'check' }, cb, h('span', null, `${d.label} · ${fmtMoney(d.amount)}${d.date ? ' · ' + fmtDate(d.date) : ''}`)))) : null,
+        h('p', { class: 'tiny muted', style: { marginTop: 0 } }, 'החיובים האלה היו אמורים לרדת מאז העדכון הקודם. בדוק באפליקציית הבנק וסמן כל אחד, כדי שלא ייספר פעמיים.'),
+        checks.map(({ d, el }) => h('div', { style: { margin: '10px 0' } }, h('div', { class: 'small', style: { marginBottom: '6px' } }, `${d.label} · ${fmtMoney(d.amount)}${d.date ? ' · ' + fmtDate(d.date) : ''}`), el))) : null,
       h('button', { class: 'btn block mt', type: 'submit' }, 'שמירה'));
   });
 }

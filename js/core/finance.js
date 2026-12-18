@@ -246,8 +246,13 @@ export function plannedSurplus(state, today) {
 }
 
 // ---------- Bank balance ----------
+// The latest balance by the moment it is true for (a bank file's "as of"), not by when it was saved.
 export function currentAnchor(state) {
-  const list = (state.anchors || []).slice().sort((a, b) => (a.at < b.at ? 1 : -1));
+  const tz = state.settings?.timezone;
+  const list = (state.anchors || []).slice().sort((a, b) => {
+    const sa = anchorStamp(a, tz), sb = anchorStamp(b, tz);
+    return sa !== sb ? (sa < sb ? 1 : -1) : (a.at < b.at ? 1 : -1);
+  });
   return list[0] || null;
 }
 
@@ -267,11 +272,27 @@ export function anchorDateOf(anchor, tz) {
   return anchor.asOf || isoOfInstant(anchor.at, tz);
 }
 
+function timeOfInstant(ts, tz) {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ts));
+}
+// 'YYYY-MM-DD HH:MM' of the moment a balance is true for (a file balance without a time: the date only).
+export function anchorStamp(anchor, tz) {
+  if (anchor.asOf) return anchor.asOfTime ? `${anchor.asOf} ${anchor.asOfTime}` : anchor.asOf;
+  return `${isoOfInstant(anchor.at, tz)} ${timeOfInstant(anchor.at, tz)}`;
+}
+// Where a balance came from and when it is true for, in words: "מהבנק, נכון ל-17.12 12:05" / "שהקלדת ב-18.12 12:40".
+export function anchorLabel(anchor, tz) {
+  if (!anchor) return '';
+  if (anchor.asOf) return `מהבנק, נכון ל-${fmtDate(anchor.asOf)}${anchor.asOfTime ? ' ' + anchor.asOfTime : ''}`;
+  return `שהקלדת ב-${fmtDate(isoOfInstant(anchor.at, tz))} ${timeOfInstant(anchor.at, tz)}`;
+}
+
 // Is the transaction already reflected in the balance (typed, or read from a bank file)?
 export function includedInAnchor(tx, anchor, tz) {
   if (!anchor) return true;
   if (tx.bankIncluded === true) return true;
-  if (tx.bankIncluded === false) return false;
+  // "Not yet out" holds for the balance it was answered against; a newer balance asks again.
+  if (tx.bankIncluded === false && anchor.at <= (tx.inBalAt || tx.createdAt || 0)) return false;
   const aDate = anchorDateOf(anchor, tz);
   const date = tx.postDate || tx.date;
   if (date < aDate) return true;
@@ -286,13 +307,16 @@ export function estimatedBalance(state, today) {
   if (!anchor) return null;
   const tz = state.settings.timezone;
   let bal = anchor.amount, count = 0;
+  const movements = [];
   for (const tx of state.transactions || []) {
     const e = bankEffect(tx, state);
     if (!e || e.date > today) continue;
     if (includedInAnchor(tx, anchor, tz)) continue;
     bal += e.amount; count++;
+    movements.push({ id: tx.id, date: e.date, amount: e.amount, label: tx.merchant || KINDS[tx.kind]?.label || '', source: tx.source || 'manual' });
   }
-  return { anchor, balance: r2(bal), movementsSince: count };
+  movements.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return { anchor, balance: r2(bal), movementsSince: count, movements };
 }
 
 // ---------- Recurring ----------
@@ -587,6 +611,43 @@ export function freeUntilSalary(state, today, { extra = [], scenario = 'realisti
     free: fc.min.balance, lowDate: fc.min.date, endBalance: end, lowIsEarlier: fc.min.balance < end - 0.005,
     series: fc.series, events: fc.events, limit: fc.limit, overLimit: !!fc.overLimit,
   };
+}
+
+// For the "how was this calculated" view only: the estimated spending until `horizon`, per category.
+// Mirrors forecast(): the remaining budget of each cycle, times the scenario factor, spread evenly over
+// the days left; the part that usually goes on the credit card counts only if its charge day is within
+// the horizon. Rounded per category, so the parts can differ from the exact total by a few agorot.
+export function explainEstimate(state, today, horizon, scenario = 'realistic') {
+  const factor = (SCENARIOS[scenario] || SCENARIOS.realistic).factor;
+  const sd = state.settings.cycleStartDay;
+  const chargeDay = Number(state.settings.creditChargeDay) || null;
+  const linked = new Set((state.categories || []).filter((c) => c.linkedRecurringId).map((c) => c.id));
+  const share = chargeDay ? creditShareByCategory(state, today) : {};
+  const out = [];
+  let cyc = cycleOf(today, sd), guard = 0;
+  while (cyc.start <= horizon && guard++ < 24) {
+    const { items, rollover } = budgetFor(state, cyc.key);
+    const spent = spendingByCategory(state, cyc.key);
+    const from = maxISO(cyc.start, today);
+    const to = cyc.end < horizon ? cyc.end : horizon;
+    const daysLeft = diffDays(from, cyc.end) + 1;
+    let inDays = 0, cardDays = 0;
+    for (let d = from; d <= to; d = addDays(d, 1)) { inDays++; if (chargeDay && nextChargeDate(d, chargeDay) <= horizon) cardDays++; }
+    for (const c of state.categories || []) {
+      if (c.archived || linked.has(c.id)) continue;
+      const planned = (items[c.id] || 0) + (rollover[c.id] || 0);
+      const used = spent[c.id] || 0;
+      const rem = Math.max(0, planned - used);
+      if (rem <= 0) continue;
+      const f = share[c.id] || 0;
+      const now = rem * (1 - f) * factor * (inDays / daysLeft);
+      const card = rem * f * factor * (cardDays / daysLeft);
+      const cardLater = rem * f * factor * ((inDays - cardDays) / daysLeft);
+      out.push({ cycle: cyc.key, categoryId: c.id, name: c.name, planned: r2(planned), spent: r2(used), remaining: r2(rem), factor, cardShare: f, amount: -r2(now + card), cardAfterHorizon: r2(cardLater) });
+    }
+    cyc = cycleByKey(shiftCycleKey(cyc.key, 1), sd);
+  }
+  return out.sort((a, b) => a.amount - b.amount);
 }
 
 // The cycle after the next salary: the lowest point between that salary and the one after it.

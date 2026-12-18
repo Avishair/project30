@@ -7,9 +7,14 @@ PASS = 'משפט בדיקה ארוך 12345'
 results = []
 def check(name, ok, extra=''): results.append(('ok' if ok else 'FAIL', name, extra))
 CSV = 'תאריך,תיאור,בחובה,בזכות,היתרה בש"ח\n17/12/2026,מאפייה,20.00,,4980.00\n16/12/2026,סופר השכונה,100.00,,5000.00\n15/12/2026,העברה מחבר,,100.00,5100.00\n'
+# overlaps the first file (16-17) and adds 18.12; has the bank's own "as of" block
+CSV2 = 'בנק לאומי | תנועות בחשבון\n\nיתרה,מסגרת האשראי,תאריך נכונות\n"₪ 4,930.00","₪ 10,000.00",2026-12-18 12:05:00\n* כולל תנועות היום\n\nתאריך,תיאור,בחובה,בזכות,היתרה בש"ח\n18/12/2026,קפה,50.00,,4930.00\n17/12/2026,מאפייה,20.00,,4980.00\n16/12/2026,סופר השכונה,100.00,,5000.00\n'
+MAX = 'תאריך עסקה,שם בית העסק,סכום חיוב\n17/12/2026,ספרים,80\n'
 
 async def main():
     open('/tmp/bal-test.csv', 'w', encoding='utf-8').write(CSV)
+    open('/tmp/bal-test2.csv', 'w', encoding='utf-8').write(CSV2)
+    open('/tmp/max-test.csv', 'w', encoding='utf-8').write(MAX)
     async with async_playwright() as p:
         b = await p.chromium.launch()
         ctx = await b.new_context(viewport={'width': 393, 'height': 852}, locale='he-IL', timezone_id='Asia/Jerusalem')
@@ -47,8 +52,14 @@ async def main():
         check('every imported row is marked as inside the balance', all(info['inc']) and len(info['inc']) == 3, str(info['inc']))
         check('nothing from the file is subtracted again (only later entries are)', info['countedFromFile'] == 0 and info['eb'] == info['expect'], json.dumps({'eb': info['eb'], 'expect': info['expect'], 'fromFile': info['countedFromFile']}))
         await page.goto(URL + '#/home'); await page.wait_for_timeout(600)
-        label = await page.locator('.fin-meta2').first.inner_text()
-        check('home says the balance came from the bank file', 'יתרה מהבנק' in label, label)
+        label = await page.locator('.fin .fin-note').first.inner_text()
+        check('home says where the balance came from', 'מהבנק, נכון ל-17.12' in label and 'איך זה חושב' in label, label)
+        check('home tags every figure', await page.locator('.fin .src').count() >= 4)
+        await page.click('.fin button:has-text("איך זה חושב")'); await page.wait_for_timeout(600)
+        check('the breakdown opens with all four parts', all([await page.locator(f'.explain h3:has-text("{t}")').count() == 1 for t in ['יש עכשיו', 'חיובים שעוד לא ירדו', 'הוצאות משוערות', 'הנקודה הנמוכה']]))
+        await page.screenshot(path='tests/shots/explain.png', full_page=True)
+        await page.keyboard.press('Escape'); await page.wait_for_timeout(400)
+        check('the breakdown closes', await page.locator('.sheet.open').count() == 0)
         await page.screenshot(path='tests/shots/home-after-balance.png')
         # re-import the same file: no new rows, but the balance can be refreshed alone
         await page.goto(URL + '#/fin/import'); await page.wait_for_timeout(400)
@@ -60,12 +71,41 @@ async def main():
         await page.click('.row button:has-text("ביטול") >> nth=0'); await page.click('.sheet button.danger, dialog button.danger, button.btn.danger >> nth=0'); await page.wait_for_timeout(900)
         left = json.loads(await page.evaluate("import('./js/data/store.js').then(s => JSON.stringify(s.all('anchors').map(a => a.id)))"))
         check('undo removes the balance from the file, the old one stays', left == ['old'], str(left))
+        async def preview(path):
+            await page.goto(URL + '#/fin/import'); await page.wait_for_timeout(400)
+            await page.set_input_files('#imp-file', path); await page.wait_for_timeout(500)
+            await page.click('text=תצוגה מקדימה'); await page.wait_for_timeout(500)
+        state_js = """Promise.all([import('./js/data/store.js'), import('./js/core/finance.js'), import('./js/core/dates.js')]).then(([s, F, D]) => {
+          const state = { settings: s.settings(), transactions: s.all('transactions'), anchors: s.all('anchors'), methods: s.all('methods'), recurring: s.all('recurring'), commitments: s.all('commitments'), categories: s.all('categories'), budgets: {}, marks: {} };
+          const a = F.currentAnchor(state); const tz = state.settings.timezone, today = D.todayISO();
+          const counted = state.transactions.filter(t => { const e = F.bankEffect(t, state); return e && e.date <= today && !F.includedInAnchor(t, a, tz); });
+          return JSON.stringify({ a, eb: F.estimatedBalance(state, today).balance, fromFile: counted.filter(t => /import/.test(t.source || '')).length, other: Math.round(counted.filter(t => !/import/.test(t.source || '')).reduce((x, t) => x + F.bankEffect(t, state).amount, 0) * 100) / 100, n: state.transactions.length });
+        })"""
+        # several files on the same day: file 1 again, then an overlapping newer file, then a credit file
+        await preview('/tmp/bal-test.csv'); await page.click('button:has-text("ייבוא")'); await page.wait_for_timeout(900)
+        s1 = json.loads(await page.evaluate(state_js))
+        await preview('/tmp/bal-test.csv')
+        check('same file again: no new rows, balance-only update offered', await page.locator('button:has-text("עדכון היתרה מהקובץ")').count() == 1)
+        await page.click('button:has-text("עדכון היתרה מהקובץ")'); await page.wait_for_timeout(900)
+        s2 = json.loads(await page.evaluate(state_js))
+        check('same file again: nothing added, balance unchanged', s2['n'] == s1['n'] and s2['eb'] == s1['eb'], json.dumps({'n': [s1['n'], s2['n']], 'eb': [s1['eb'], s2['eb']]}))
+        await preview('/tmp/bal-test2.csv')
+        check('overlapping file: only the new day is new', await page.locator('button:has-text("ייבוא 1 עסקאות")').count() == 1)
+        check('overlapping file: the bank summary (date and time) is used', await page.locator('label.check:has-text("12:05")').count() == 1 and await page.locator('label.check:has-text("לפי הבנק")').count() == 1)
+        await page.click('button:has-text("ייבוא")'); await page.wait_for_timeout(900)
+        s3 = json.loads(await page.evaluate(state_js))
+        check('overlapping file: balance = the bank figure + only entries not in any file', s3['a']['amount'] == 4930 and s3['a']['asOf'] == '2026-12-18' and s3['a']['asOfTime'] == '12:05' and s3['fromFile'] == 0 and abs(s3['eb'] - (4930 + s3['other'])) < 0.01, json.dumps(s3))
+        await preview('/tmp/max-test.csv')
+        check('credit file: no balance offer', await page.locator('text=לעדכן את יתרת העו״ש').count() == 0)
+        await page.click('button:has-text("ייבוא")'); await page.wait_for_timeout(900)
+        s4 = json.loads(await page.evaluate(state_js))
+        check('credit file: the balance is untouched', s4['a']['id'] == s3['a']['id'] and s4['eb'] == s3['eb'], json.dumps({'eb': [s3['eb'], s4['eb']]}))
+        await preview('/tmp/bal-test.csv')
+        check('older file after a newer one: balance not offered', await page.locator('text=וזה לפני היתרה ששמורה כבר').count() == 1)
         # a typed balance from today is newer than the file: the file must not overwrite it
-        await page.evaluate("import('./js/data/store.js').then(s => s.put('anchors', { id: 'today', amount: 1, at: Date.now() }))")
-        await page.goto(URL + '#/fin/import'); await page.wait_for_timeout(400)
-        await page.set_input_files('#imp-file', '/tmp/bal-test.csv'); await page.wait_for_timeout(500)
-        await page.click('text=תצוגה מקדימה'); await page.wait_for_timeout(500)
-        check('an older file does not replace a newer typed balance', await page.locator('text=וזה לפני היתרה ששמורה כבר').count() == 1)
+        await page.evaluate("import('./js/data/store.js').then(s => s.put('anchors', { id: 'today', amount: 1, at: Date.parse('2026-12-18T12:40:00+02:00') }))")
+        await preview('/tmp/bal-test2.csv')
+        check('a file as of 12:05 does not replace a balance typed at 12:40', await page.locator('text=וזה לפני היתרה ששמורה כבר').count() == 1)
         check('no page errors', not errs, '; '.join(errs[:3]))
         await b.close()
     for r in results: print('  '.join(r))

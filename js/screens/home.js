@@ -8,6 +8,7 @@ import { diffDays, addDays, isoOfInstant } from '../core/dates.js';
 import { h, icon, fmtMoney, fmtDate, barsChart, plant, isPrivate } from '../ui.js';
 import { S, today } from './common.js';
 import { updateBalance } from './finance.js';
+import { openExplain, srcTag } from './explain.js';
 import { quickAdd } from './quickadd.js';
 import { HOME_WIDGETS } from '../core/model.js';
 import { upcomingItems, taskRow, allItems } from './tasks.js';
@@ -30,29 +31,32 @@ function finance(state, t, pref) {
   if (f.status !== 'ok') return emptyFinance(state, f.status);
   const tz = state.settings.timezone;
   const age = diffDays(f.anchorDate, t);
-  const updated = (f.anchorFromFile ? 'יתרה מהבנק ' : '') + (age <= 0 ? (f.anchorFromFile ? 'מהיום' : 'עודכן היום') : age === 1 ? (f.anchorFromFile ? 'מאתמול' : 'עודכן אתמול') : f.anchorFromFile ? `מלפני ${age} ימים` : `עודכן לפני ${age} ימים`);
+  const eb = F.estimatedBalance(state, t);
+  const balTag = eb && eb.movementsSince ? 'calc' : 'bank';
   const negative = f.free < 0;
   const showFree = pref.vis('projected');
   const amountText = fmtMoney(f.free);
   const amount = h('div', { class: `amount money${amountText.length > 8 ? ' long' : ''}${amountText.length > 10 ? ' xlong' : ''}` }, h('bdi', null, amountText));
   const top = h('div', { class: 'fin-top' },
     h('div', { class: 'fin-text' },
-      h('div', { class: 'fin-label' }, negative ? 'פער צפוי עד המשכורת' : 'פנוי עד המשכורת'),
+      h('div', { class: 'fin-label' }, 'היתרה הנמוכה הצפויה עד המשכורת'),
       showFree ? amount : null,
       h('div', { class: 'fin-meta' }, h('span', { class: 'nw' }, `משכורת ב-${fmtDate(f.salaryDate)}`), h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', { class: 'nw' }, `עוד ${f.days} ימים`)),
-      h('div', { class: 'fin-meta2' }, 'אומדן', h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'), updated, f.lowIsEarlier ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'), `הנקודה הנמוכה ב-${fmtDate(f.lowDate)}`] : null)),
+      h('div', { class: 'fin-meta2' }, srcTag('forecast'), f.lowIsEarlier ? h('span', null, ` הנקודה הנמוכה ב-${fmtDate(f.lowDate)}`) : null)),
     h('div', { class: 'fin-plant' }, plant('home', { motion: 'enter' })));
-  const cell = (k, v, id) => (pref.vis(id) ? h('div', { class: 'cell' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, M(v))) : null);
+  const cell = (k, v, id, tag) => (pref.vis(id) ? h('div', { class: 'cell' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, M(v)), srcTag(tag)) : null);
   const formula = h('div', { class: 'formula', role: 'group', 'aria-label': 'איך מחושב הסכום' },
-    cell('יתרת עו״ש', f.balance, 'balance'),
-    cell('חיובים', f.known + (f.income || 0), 'projected'),
-    cell('הוצאות צפויות', f.estimate, 'projected'));
-  const notes = [];
+    cell('יש עכשיו', f.balance, 'balance', balTag),
+    cell('חיובים שטרם ירדו', f.known, 'projected', 'known'),
+    cell('הוצאות משוערות', f.estimate, 'projected', 'forecast'));
+  const source = h('p', { class: 'fin-note' }, `היתרה ${F.anchorLabel(eb.anchor, tz)}`, eb && eb.movementsSince ? (eb.movementsSince === 1 ? ', ועוד תנועה אחת שנרשמה מאז' : `, ועוד ${eb.movementsSince} תנועות שנרשמו מאז`) : '', '. ',
+    h('button', { class: 'link', type: 'button', onclick: () => openExplain() }, 'איך זה חושב?'));
+  const notes = [source];
   if (negative) notes.push(h('p', { class: 'fin-note' }, 'לפי הנתונים, הכסף לא מספיק עד המשכורת. מסגרת המינוס לא נספרת ככסף פנוי. ', h('a', { class: 'link', href: '#/fin/budget' }, 'מה אפשר להזיז?')));
-  if (f.income) notes.push(h('p', { class: 'fin-note' }, 'החיובים כוללים הכנסה צפויה של ', M(f.income), '.'));
+  if (f.income) notes.push(h('p', { class: 'fin-note' }, 'צפויה גם הכנסה של ', M(f.income), ' לפני המשכורת ', srcTag('known'), '.'));
   if (age > 7) notes.push(h('p', { class: 'fin-note' }, 'היתרה לא עודכנה כבר זמן מה, כך שהאומדן פחות מדויק. ', h('button', { class: 'link', type: 'button', onclick: () => updateBalance() }, 'עדכון יתרה')));
-  return h('section', { class: `fin${negative ? ' negative' : ''}`, 'aria-label': negative ? 'פער צפוי עד המשכורת' : 'פנוי עד המשכורת' },
-    h('a', { class: 'fin-link', href: '#/fin', 'aria-label': isPrivate() ? 'למסך הכסף' : `${negative ? 'פער צפוי' : 'פנוי'} עד המשכורת: ${amountText}. למסך הכסף` }), top, formula, notes);
+  return h('section', { class: `fin${negative ? ' negative' : ''}`, 'aria-label': 'היתרה הנמוכה הצפויה עד המשכורת' },
+    h('a', { class: 'fin-link', href: '#/fin', 'aria-label': isPrivate() ? 'למסך הכסף' : `היתרה הנמוכה הצפויה עד המשכורת: ${amountText}. למסך הכסף` }), top, formula, notes);
 }
 
 // No balance or no salary date: say what is missing, never show 0 instead.

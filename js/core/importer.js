@@ -258,46 +258,84 @@ const BANK_PATTERNS = [
   { re: /העברה|\bbit\b|(^|[\s-])ביט|פייבוקס|paybox/i, kind: null, review: true, transfer: true },
 ];
 
-// The account balance after the file's last movement, read from a bank file's balance column.
-// The file may list movements oldest-first or newest-first; the order is worked out from the
-// arithmetic (previous balance + movement = balance). If the numbers do not add up, no balance
-// is returned: a wrong balance is worse than none.
+// Date and time from a cell: '2026-12-18 12:05:00', '18/12/2026 12:05', or an Excel serial number.
+export function parseDateTime(raw) {
+  const s = String(raw ?? '').trim();
+  const date = parseDate(s.split(/\s+/)[0]) || parseDate(s);
+  if (!date) return null;
+  let time = null, m;
+  if ((m = s.match(/(\d{1,2}):(\d{2})/))) time = `${m[1].padStart(2, '0')}:${m[2]}`;
+  else if (/^\d{5}\.\d+$/.test(s)) { const mins = Math.round((+s % 1) * 1440); time = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`; }
+  return { date, time };
+}
+
+// The bank's own "balance as of" block above the table (Leumi: יתרה | מסגרת האשראי | תאריך נכונות).
+function summaryBalance(rows, headerIndex) {
+  for (let i = 0; i < Math.min(headerIndex, rows.length - 1); i++) {
+    const r = rows[i].map((c) => String(c ?? '').replace(/\s+/g, ' ').trim());
+    const bi = r.findIndex((c) => c === 'יתרה' || c === 'יתרה בחשבון' || c === 'יתרה נוכחית');
+    const di = r.findIndex((c) => /^תאריך נכונות|^נכון לתאריך|^נכון ל/.test(c));
+    if (bi < 0 || di < 0) continue;
+    const next = rows[i + 1] || [];
+    const amount = parseAmount(next[bi]);
+    const when = parseDateTime(next[di]);
+    if (amount == null || !when) continue;
+    return { amount: Math.round(amount * 100) / 100, date: when.date, time: when.time === '00:00' ? null : when.time }; // midnight = a date without a time
+  }
+  return null;
+}
+
+// The account balance from a bank file, and the moment it is true for.
+// 1. The bank's own summary block (balance + "as of" date and time), when the file has one.
+// 2. Otherwise the balance after the file's last movement. The order of the rows (oldest- or
+//    newest-first) is worked out from the arithmetic: previous balance + movement = balance.
+// The two must agree when both exist. If anything does not add up, no balance is returned,
+// with the reason: a wrong balance is worse than none.
 export function bankBalance(rows, header) {
   const map = header?.map || {};
-  if (map.balance == null || map.date == null) return null;
+  const summary = summaryBalance(rows, header?.index ?? 0);
   const list = [];
-  for (let i = header.index + 1; i < rows.length; i++) {
-    const r = rows[i];
-    const date = parseDate(r[map.date]);
-    const bal = parseAmount(r[map.balance]);
-    if (!date || bal == null) continue;
-    let mv = null;
-    if (map.debit != null || map.credit != null) {
-      const d = parseAmount(r[map.debit]), c = parseAmount(r[map.credit]);
-      mv = d ? -Math.abs(d) : c ? Math.abs(c) : 0;
-    } else if (map.amount != null) {
-      const a = parseAmount(r[map.amount]); mv = a == null ? null : a;
+  if (map.balance != null && map.date != null) {
+    for (let i = header.index + 1; i < rows.length; i++) {
+      const r = rows[i];
+      const date = parseDate(r[map.date]);
+      const bal = parseAmount(r[map.balance]);
+      if (!date || bal == null) continue;
+      let mv = null;
+      if (map.debit != null || map.credit != null) {
+        const d = parseAmount(r[map.debit]), c = parseAmount(r[map.credit]);
+        mv = d ? -Math.abs(d) : c ? Math.abs(c) : 0;
+      } else if (map.amount != null) {
+        const a = parseAmount(r[map.amount]); mv = a == null ? null : a;
+      }
+      if (mv == null) continue;
+      list.push({ date, bal, mv });
     }
-    if (mv == null) continue;
-    list.push({ date, bal, mv });
   }
-  if (!list.length) return null;
-  const near = (a, b) => Math.abs(a - b) < 0.011;
-  if (list.length === 1) return { amount: list[0].bal, date: list[0].date, checked: 0 };
-  let up = 0, down = 0;
-  for (let i = 1; i < list.length; i++) {
-    if (near(list[i - 1].bal + list[i].mv, list[i].bal)) up++;
-    if (near(list[i].bal + list[i - 1].mv, list[i - 1].bal)) down++;
+  let last = null, checked = 0;
+  if (list.length === 1) last = list[0];
+  else if (list.length > 1) {
+    const near = (a, b) => Math.abs(a - b) < 0.011;
+    let up = 0, down = 0;
+    for (let i = 1; i < list.length; i++) {
+      if (near(list[i - 1].bal + list[i].mv, list[i].bal)) up++;
+      if (near(list[i].bal + list[i - 1].mv, list[i - 1].bal)) down++;
+    }
+    const pairs = list.length - 1;
+    const ok = (n) => n >= Math.max(1, Math.ceil(pairs * 0.9));
+    if (ok(up) && up >= down) last = list[list.length - 1];
+    else if (ok(down)) last = list[0];
+    else return { error: 'rows' };
+    const maxDate = list.reduce((m, x) => (x.date > m ? x.date : m), list[0].date);
+    if (last.date !== maxDate) return { error: 'rows' };
+    checked = pairs;
   }
-  const pairs = list.length - 1;
-  const ok = (n) => n >= Math.max(1, Math.ceil(pairs * 0.9));
-  let last;
-  if (ok(up) && up >= down) last = list[list.length - 1];
-  else if (ok(down)) last = list[0];
-  else return null;
-  const maxDate = list.reduce((m, x) => (x.date > m ? x.date : m), list[0].date);
-  if (last.date !== maxDate) return null; // the last movement must also be the latest date
-  return { amount: Math.round(last.bal * 100) / 100, date: last.date, checked: pairs };
+  if (summary) {
+    if (last && Math.abs(last.bal - summary.amount) > 0.011) return { error: 'mismatch' };
+    return { amount: summary.amount, date: summary.date, time: summary.time, from: 'summary', checked };
+  }
+  if (!last) return null;
+  return { amount: Math.round(last.bal * 100) / 100, date: last.date, time: null, from: 'rows', checked };
 }
 
 // Turn raw rows into candidate transactions. No storage side effects.

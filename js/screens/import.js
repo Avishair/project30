@@ -66,8 +66,16 @@ export function renderImport() {
     const methodsByType = {}; for (const m of st.methods) if (!methodsByType[m.type]) methodsByType[m.type] = m.id;
     preview = buildCandidates(rows, { header, source, methodId, methodsByType, rules: st.rules, existing: st.transactions, anchorDate: anchor && source === 'bank' ? F.anchorDateOf(anchor, st.settings.timezone) : null });
     fileBal = source === 'bank' ? bankBalance(rows, header) : null;
-    fileBal = fileBal ? { ...fileBal, older: !!anchor && fileBal.date < F.anchorDateOf(anchor, st.settings.timezone) } : null;
-    useBal = !!fileBal && !fileBal.older;
+    if (fileBal && !fileBal.error) {
+      // Never replace a newer balance with an older one. Same day without a time: ask (unchecked).
+      const tz = st.settings.timezone;
+      const cur = anchor ? F.anchorStamp(anchor, tz) : null;
+      const mine = fileBal.time ? `${fileBal.date} ${fileBal.time}` : fileBal.date;
+      const older = !!cur && (fileBal.date < F.anchorDateOf(anchor, tz) || (fileBal.time && cur.length > 10 && mine < cur));
+      const unsure = !!cur && !older && !fileBal.time && fileBal.date === F.anchorDateOf(anchor, tz) && !anchor.asOf;
+      fileBal = { ...fileBal, older, unsure };
+    }
+    useBal = !!fileBal && !fileBal.error && !fileBal.older && !fileBal.unsure;
     drawPreview();
   }
 
@@ -116,22 +124,24 @@ export function renderImport() {
         source === 'bank' ? balanceBox() : null,
         source === 'credit' ? h('div', { class: 'notice blue small mt' }, 'עסקאות האשראי נספרות בתקציב. החיוב החודשי של הכרטיס בעו״ש נספר רק בתזרים, ולכן אין ספירה כפולה.') : null,
         h('div', { class: 'btn-row mt' },
-          h('button', { class: 'btn', onclick: () => commit() }, candidates.some((c) => c.include) || !(fileBal && !fileBal.older) ? `ייבוא ${candidates.filter((c) => c.include).length} עסקאות` : 'עדכון היתרה מהקובץ'),
+          h('button', { class: 'btn', onclick: () => commit() }, candidates.some((c) => c.include) || !(fileBal && !fileBal.error && !fileBal.older && useBal) ? `ייבוא ${candidates.filter((c) => c.include).length} עסקאות` : 'עדכון היתרה מהקובץ'),
           h('button', { class: 'btn secondary', onclick: () => drawMapping() }, 'חזרה'))),
       candidates.length > 500 ? h('p', { class: 'tiny muted' }, 'מוצגות 500 הראשונות; כולן ייובאו לפי הסימון.') : null,
       list);
   }
   function balanceBox() {
-    if (!fileBal) return h('div', { class: 'notice small mt' }, header.map.balance != null ? 'לא הצלחתי לאמת את היתרה מהקובץ, ולכן היא לא תעודכן. אפשר לעדכן אותה ידנית ב"עדכון יתרה".' : 'בקובץ אין עמודת יתרה, ולכן היתרה לא תעודכן. אפשר לעדכן אותה ידנית ב"עדכון יתרה".');
+    if (!fileBal) return h('div', { class: 'notice small mt' }, 'בקובץ אין יתרה, ולכן היתרה לא תעודכן. אפשר לעדכן אותה ידנית ב"עדכון יתרה".');
+    if (fileBal.error) return h('div', { class: 'notice red small mt' }, fileBal.error === 'mismatch' ? 'היתרה שהבנק רשם בראש הקובץ לא תואמת ליתרה שבשורות, ולכן היא לא תעודכן. כדאי להוריד את הקובץ מחדש.' : 'החשבון בשורות הקובץ לא נסגר (יתרה קודמת ועוד תנועה לא שווים ליתרה הבאה), ולכן היתרה לא תעודכן.');
     if (fileBal.older) return h('div', { class: 'notice small mt' }, `היתרה בקובץ נכונה ל-${fmtDate(fileBal.date)}, וזה לפני היתרה ששמורה כבר. היא לא תעודכן.`);
     const cb = h('input', { type: 'checkbox', checked: useBal, onchange: (e) => { useBal = e.target.checked; } });
-    return h('label', { class: 'check notice blue small mt' }, cb, h('span', null, 'לעדכן את יתרת העו״ש לפי הקובץ: ', h('b', { class: 'money' }, h('bdi', null, fmtMoney(fileBal.amount, { decimals: true }))), ', נכון ל-', h('bdi', null, fmtDate(fileBal.date)), '. כל התנועות בקובץ כבר כלולות ביתרה הזו, ולא יורדו ממנה שוב.'));
+    const unsure = fileBal.unsure ? h('div', { class: 'tiny', style: { marginTop: '6px' } }, 'היום כבר הקלדת יתרה, ובקובץ אין שעה. סמן רק אם הקובץ הורד אחרי שהקלדת.') : null;
+    return h('label', { class: 'check notice blue small mt' }, cb, h('span', null, 'לעדכן את יתרת העו״ש לפי הקובץ: ', h('b', { class: 'money' }, h('bdi', null, fmtMoney(fileBal.amount, { decimals: true }))), ', נכון ל-', h('bdi', null, fmtDate(fileBal.date) + (fileBal.time ? ` ${fileBal.time}` : '')), fileBal.from === 'summary' ? ' (לפי הבנק)' : ' (לפי השורה האחרונה)', '. כל התנועות בקובץ כבר כלולות ביתרה הזו, ולא יורדו ממנה שוב.', unsure));
   }
   function line(l, v) { return h('div', { class: 'between' }, h('span', { class: 'muted' }, l), h('span', null, String(v))); }
 
   async function commit() {
     const chosen = preview.candidates.filter((c) => c.include && c.action !== 'skip');
-    const saveBal = useBal && fileBal && !fileBal.older;
+    const saveBal = useBal && fileBal && !fileBal.error && !fileBal.older;
     if (!chosen.length && !saveBal) return toast('לא נבחרו עסקאות');
     // Every movement in the file is inside the file's balance.
     if (saveBal) for (const c of chosen) if (c.rowDate && c.rowDate <= fileBal.date) c.tx.bankIncluded = true;
@@ -148,7 +158,7 @@ export function renderImport() {
     }
     const all = [...items, ...merged];
     if (all.length) await store.putMany('transactions', all, { logText: `יובאו ${items.length} עסקאות${merged.length ? `, ${merged.length} מוזגו עם הזנות ידניות` : ''} (${batch})` });
-    if (saveBal) await store.put('anchors', { id: uid('a'), amount: fileBal.amount, at: now, asOf: fileBal.date, source: 'import', importBatch: batch }, { logText: `עודכנה יתרת עו״ש מקובץ הבנק: ${fmtMoney(fileBal.amount)}, נכון ל-${fmtDate(fileBal.date)}` });
+    if (saveBal) await store.put('anchors', { id: uid('a'), amount: fileBal.amount, at: now, asOf: fileBal.date, asOfTime: fileBal.time || null, source: 'import', importBatch: batch }, { logText: `עודכנה יתרת עו״ש מקובץ הבנק: ${fmtMoney(fileBal.amount)}, נכון ל-${fmtDate(fileBal.date)}` });
     const imports = store.settings().imports || [];
     await store.put('settings', { ...store.settings(), imports: [{ id: batch, at: now, count: items.length, merged: merged.length, from: preview.stats.from, to: preview.stats.to }, ...imports].slice(0, 20) });
     toast(`יובאו ${items.length} עסקאות${merged.length ? ` · ${merged.length} מוזגו` : ''}${saveBal ? ' · היתרה עודכנה' : ''}`, { plant: 'success', action: 'ביטול ייבוא', ms: 10000, onAction: () => undoImport(batch) });
