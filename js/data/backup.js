@@ -49,6 +49,22 @@ export function parseBackup(text) {
   return b;
 }
 
+// Checks a backup without restoring it: opens the key, decrypts every record in memory and counts
+// them. Writes nothing to the device or the cloud, and keeps nothing after it returns.
+export async function verifyBackup(b, { currentDek, secret }) {
+  let fileDek = null;
+  try { if (currentDek && (await verifyVaultKey(b.vault, currentDek))) fileDek = currentDek; } catch { /* different vault */ }
+  if (!fileDek) {
+    if (!secret) throw new Error('NEED_SECRET');
+    fileDek = secret.recovery ? await unlockWithRecovery(b.vault, secret.recovery) : await unlockWithPassphrase(b.vault, secret.passphrase);
+  }
+  const byCollection = {}; let ok = 0, failed = 0;
+  for (const r of b.records) {
+    try { await decryptJSON(fileDek, r, r.key); ok++; byCollection[r.collection] = (byCollection[r.collection] || 0) + 1; } catch { failed++; }
+  }
+  return { total: b.records.length, ok, failed, byCollection, createdAt: b.createdAt, sameVault: fileDek === currentDek };
+}
+
 // secret: { passphrase } or { recovery }; currentDek used when the backup is from this same vault.
 export async function restoreBackup(b, { currentDek, secret }) {
   let fileDek = null;
