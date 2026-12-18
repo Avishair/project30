@@ -85,6 +85,7 @@ function previewWelcome() {
   const btn = h('button', { class: 'btn primary block', onclick: async () => {
     btn.disabled = true; btn.textContent = 'מכין את התצוגה…';
     try {
+      await db.wipeEverything();
       const { vault, dek } = await C.createVault(PREVIEW_PASS);
       await db.metaSet('vault', vault);
       await unlocked(dek, { fresh: true });
@@ -201,6 +202,15 @@ function showRecovery(key, onDone) {
     btn);
 }
 
+// The exact text first; a phone keyboard may add a space at the end, so the trimmed text is tried too.
+async function unlockPass(vault, text) {
+  try { return await C.unlockWithPassphrase(vault, text); } catch (e) {
+    const t = text.trim();
+    if (t && t !== text) return C.unlockWithPassphrase(vault, t);
+    throw e;
+  }
+}
+
 function unlockScreen(vault, { policy = { idleMin: 5 }, hadRemembered = false } = {}) {
   // A fixed, non-secret user name lets the iPhone/Mac password manager offer the saved
   // passphrase with Face ID / Touch ID. Saving it there is the user's choice.
@@ -214,7 +224,7 @@ function unlockScreen(vault, { policy = { idleMin: 5 }, hadRemembered = false } 
   const form = h('form', { onsubmit: async (e) => {
     e.preventDefault(); showErr(err, ''); busy(btn, true, 'פותח…');
     try {
-      const dek = useRecovery ? await C.unlockWithRecovery(vault, pass.value) : await C.unlockWithPassphrase(vault, pass.value);
+      const dek = useRecovery ? await C.unlockWithRecovery(vault, pass.value) : await unlockPass(vault, pass.value);
       // Auto-lock on: the remembered key is removed only now, after the passphrase was proven.
       if (!policy.idleMin && remember.checked) await db.metaSet('dek', dek); else await db.metaDel('dek');
       pass.value = '';
@@ -227,7 +237,14 @@ function unlockScreen(vault, { policy = { idleMin: 5 }, hadRemembered = false } 
   let lockedReason = null;
   try { lockedReason = sessionStorage.getItem('p30-locked'); sessionStorage.removeItem('p30-locked'); } catch { /* ignore */ }
   gate(h('h1', null, 'פתיחת הנתונים'),
-    CONFIG.preview ? h('div', { class: 'notice blue small mb' }, 'תצוגה מקדימה. הביטוי הסודי: ', h('b', null, PREVIEW_PASS)) : null,
+    CONFIG.preview ? h('div', { class: 'notice blue small mb' }, 'תצוגה מקדימה. הביטוי הסודי: ', h('b', null, PREVIEW_PASS),
+      h('div', { class: 'stack mt' },
+        h('button', { class: 'btn primary block', type: 'button', onclick: async (e) => {
+          busy(e.target, true, 'פותח…');
+          try { const dek = await C.unlockWithPassphrase(vault, PREVIEW_PASS); await db.metaDel('dek'); await unlocked(dek); }
+          catch (ex) { busy(e.target, false, 'פתיחה בלי להקליד'); showErr(err, ex.message); }
+        } }, 'פתיחה בלי להקליד'),
+        h('button', { class: 'btn ghost block', type: 'button', onclick: async () => { await db.wipeEverything(); location.replace(location.pathname); } }, 'להתחיל את התצוגה מחדש'))) : null,
     lockedReason === 'idle' ? h('p', { class: 'muted small' }, 'המידע ננעל אחרי חוסר שימוש.') : lockedReason ? h('p', { class: 'muted small' }, 'המידע נעול.') : null,
     hadRemembered && policy.idleMin ? h('div', { class: 'notice blue small', style: { marginBottom: '12px' } }, 'חדש: נעילה אוטומטית. מעכשיו האפליקציה תבקש את הביטוי הסודי אחרי חוסר שימוש. אם שכחת אותו, אפשר לפתוח עם מפתח השחזור.') : null,
     form,
