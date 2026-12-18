@@ -27,7 +27,7 @@ export function healthSection() {
         d.fixes.merges.map((x) => h('div', null, h('div', { class: 'tiny muted' }, 'הזנה ידנית ושורת בנק של אותה עסקה. ימוזגו לרשומה אחת:'), line(x.manual))),
         d.fixes.close.map((x) => h('div', { class: 'tiny pv pv-any' }, `התחייבות "${x.commitment.name}" שולמה ב-${fmtDate(x.tx.date)}. תסומן כשולמה.`))) : null,
       c.review ? h('details', { class: 'more' }, h('summary', null, 'דורש החלטה שלך'),
-        d.review.probable.map((x) => h('div', null, h('div', { class: 'tiny muted' }, x.manual ? 'ייתכן שזו הזנה ידנית של אותה עסקה:' : 'ייתכן שאלה אותה עסקה בתאריכים שונים:'), line(x.a), x.cands.map(line))),
+        d.review.probable.map((x) => h('div', null, h('div', { class: 'tiny muted' }, x.manual ? 'ייתכן שזו הזנה ידנית של אותה עסקה:' : x.reason === 'different' ? 'אותו יום וסכום, אבל אסמכתא או בית עסק שונים. כנראה שתי עסקאות נפרדות:' : 'ייתכן שאלה אותה עסקה בתאריכים שונים:'), line(x.a), x.cands.map(line))),
         d.review.pendingStale.map((t) => h('div', null, h('div', { class: 'tiny muted' }, 'עסקה זמנית שקובץ מאוחר יותר לא אישר (אולי בוטלה):'), line(t))),
         d.review.unsurePaid.map((x) => h('div', { class: 'tiny' }, `ייתכן ש"${x.commitment.name}" שולמה. כמה עסקאות מתאימות. אפשר לסמן במסך ההתחייבויות.`)),
         d.review.overdue.map((e) => h('div', { class: 'tiny pv pv-any' }, `${e.label}: מועד החיוב עבר ולא נמצא תשלום. אם שולם, סמן בעדכון היתרה.`)),

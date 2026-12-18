@@ -19,7 +19,7 @@ function base(over = {}) {
   tr.push(tx('2026-12-06', 'food', 450, 'שופרסל'));
   return {
     settings: { ...defaultSettings(), overdraftLimit: 10000, creditChargeDay: 10, ...(over.settings || {}) },
-    methods: [{ id: 'bank', type: 'bank' }, { id: 'debit', type: 'debit' }, { id: 'credit', type: 'credit' }],
+    methods: [{ id: 'bank', type: 'bank' }, { id: 'debit', type: 'debit' }, { id: 'credit', type: 'credit', archived: true }],
     categories: [{ id: 'rent', name: 'שכירות', group: 'fixed', budget: 3500, linkedRecurringId: 'r-rent' }, { id: 'food', name: 'סופר', group: 'variable', budget: 1000 }, { id: 'cf', name: 'קרוספיט', group: 'variable', budget: 450 }, { id: 'out', name: 'בילויים', group: 'variable', budget: 800 }],
     recurring: [{ id: 'r-sal', name: 'משכורת', kind: 'income', amount: 9000, day: 5, startDate: '2026-01-01', active: true, isSalary: true, methodId: 'bank' }, { id: 'r-rent', name: 'שכירות', kind: 'expense', amount: 3500, day: 10, startDate: '2026-01-01', active: true, methodId: 'bank', categoryId: 'rent' }],
     transactions: tr, commitments: [], anchors: [{ id: 'a', amount: -3000, at: Date.now() - 3600000 }], goals: [], rules: [], budgets: {}, marks: {}, tasks: [], career: [], ...over,

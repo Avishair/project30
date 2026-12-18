@@ -55,10 +55,12 @@ export const RULES = [
     } },
   { id: 'R03', version: 1, sources: ['S3', 'S4', 'S9'], urgency: 'action', needs: ['balance', 'salary', 'budget'], successMetric: 'ההוצאה הגמישה נשארת בתוך כושר ההוצאה',
     run(c) {
-      if (c.unreliable || c.cap.status !== 'ok' || c.cap.gap > 0) return null;
-      const diff = c.cap.budgetLeft - c.cap.amount;
+      // also before a plan is approved: then the figure is the labelled estimate
+      if (c.unreliable || !['ok', 'estimate'].includes(c.cap.status) || c.cap.gap > 0) return null;
+      const amt = c.cap.status === 'ok' ? c.cap.amount : c.cap.estimate;
+      const diff = c.cap.budgetLeft - amt;
       if (diff < 1) return null;
-      return item(this, { title: `נותרו ${fm(c.cap.budgetLeft)} בתקציב, אבל ${fm(c.cap.amount)} תואמים לתזרים`, finding: c.cap.binding?.kind === 'target' ? `כדי לעמוד ביעד סוף המחזור, הפער הוא ${fm(diff)}.` : `ב-${fd(c.cap.binding?.date)} העו״ש מגיע למסגרת. הפער: ${fm(diff)}.`,
+      return item(this, { title: `נותרו ${fm(c.cap.budgetLeft)} בתקציב, אבל ${c.cap.status === 'ok' ? '' : 'לפי אומדן '}${fm(amt)} תואמים לתזרים`, finding: c.cap.binding?.kind === 'target' ? `כדי לעמוד ביעד סוף המחזור, הפער הוא ${fm(diff)}.` : `ב-${fd(c.cap.binding?.date)} העו״ש מגיע למסגרת. הפער: ${fm(diff)}.`,
         why: 'מסגרת המינוס איננה כסף. תקציב קטגוריה הוא ארגון, לא אישור לחצות את התזרים.', action: { type: 'explain', label: 'איך זה חושב?' }, impact: diff, confidence: 'גבוהה' });
     } },
   { id: 'R04', version: 1, sources: [], urgency: 'info', automated: true, note: 'מתבצע אוטומטית בייבוא ובבדיקת התקינות; ספק נשאר ברשימת החריגים', run() { return null; } },

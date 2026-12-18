@@ -90,7 +90,7 @@ STATE = """Promise.all([import('./js/data/store.js'), import('./js/core/finance.
   return JSON.stringify({ n: tx.length, bal: eb && eb.balance, anchor: eb && eb.anchor, rides, pending, review: tx.filter((x) => x.needsReview).length,
     auto: budgetTx.filter((x) => x.categoryId && !x.needsReview).length, budgetN: budgetTx.length,
     plan: { status: plan.status, missing: plan.missing, irregular: plan.irregular, spend: plan.spend, surplus: plan.surplus, reduce: plan.reduce, exit: plan.exit, income: plan.income, rec: (plan.rec || []).map((r) => [r.name, r.amount, r.care, r.typical]) },
-    cap: { status: cap.status, amount: cap.amount, limitBy: cap.limitBy }, est: f.estimate, parts, dupes: h.counts.dupes, merges: h.counts.merges, healthReview: h.counts.review });
+    cap: { status: cap.status, amount: cap.amount, estimate: cap.estimate, limitBy: cap.limitBy }, est: f.estimate, parts, dupes: h.counts.dupes, merges: h.counts.merges, healthReview: h.counts.review });
 })"""
 
 async def main():
@@ -175,7 +175,7 @@ async def main():
         misc = rec.get('שונות')
         check('7. the laptop is not the habit, and its cost is not deleted', misc and misc[3] is not None and misc[3] < 1000 and pl['irregular'] > 0, json.dumps({'misc': misc, 'irregular': pl.get('irregular')}, ensure_ascii=False))
         check('7. income from actual salary', pl['income']['source'] == 'actual' and abs(pl['income']['amount'] - 9000) < 1, json.dumps(pl['income']))
-        check('7. spending capacity computed', s6['cap']['status'] == 'ok', json.dumps(s6['cap']))
+        check('7. before approval: a labelled estimate, no safe number', s6['cap']['status'] == 'estimate' and s6['cap']['amount'] is None and s6['cap'].get('estimate') is not None, json.dumps(s6['cap']))
         check('7. breakdown adds up to the forecast', s6['parts'] is not None and abs(s6['parts'] - s6['est']) < 0.05, f"{s6['parts']} vs {s6['est']}")
         await page.goto(URL + '#/home'); await page.wait_for_timeout(900)
         check('8. home leads with "can spend until salary"', await page.locator('.fin .fin-label:text-is("אפשר להוציא עד המשכורת")').count() == 1)
@@ -187,6 +187,8 @@ async def main():
             await approve.click(); await page.wait_for_timeout(400); await page.click('dialog button:has-text("אישור"), .sheet button:has-text("אישור"), button.btn:has-text("אישור") >> nth=-1'); await page.wait_for_timeout(1200)
         approved = json.loads(await page.evaluate("import('./js/data/store.js').then(s => JSON.stringify(!!s.settings().plan))"))
         check('8. plan approved with one action', approved)
+        capA = json.loads(await page.evaluate("""Promise.all([import('./js/data/store.js'), import('./js/core/plan.js'), import('./js/core/dates.js')]).then(([s, P, D]) => { const st = s.snapshot(); const t = D.todayISO(st.settings.timezone); const c = P.spendingCapacity(st, t, P.buildPlan(st, t)); return JSON.stringify({ status: c.status, amount: c.amount }); })"""))
+        check('8. after approval: the number is computed', capA['status'] == 'ok' and capA['amount'] is not None, json.dumps(capA))
         # 9. purchase check against the plan
         await page.goto(URL + '#/fin/afford'); await page.wait_for_timeout(700)
         await page.fill('input.amount, .afford-form input[inputmode=decimal] >> nth=0', '600'); await page.wait_for_timeout(900)

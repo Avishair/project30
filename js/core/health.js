@@ -58,7 +58,15 @@ export function diagnose(state, today) {
     if (extra <= 0) continue;
     const sorted = list.slice().sort((a, b) => care(b) - care(a) || (b.createdAt || 0) - (a.createdAt || 0));
     const keep = sorted.slice(0, list.length - extra), drop = sorted.slice(list.length - extra);
-    for (const d of drop) { dupes.push({ drop: d, keep: keep[0] }); taken.add(d.id); }
+    // Certain only when nothing says they are different: different bank references, or two different
+    // specific merchant names, make it a question for a person, never an automatic repair.
+    const same = (a, b) => !(a.ref && b.ref && String(a.ref) !== String(b.ref))
+      && (normMerchant(a.merchant) === normMerchant(b.merchant) || generic(a.merchant) || generic(b.merchant) || isPending(a) || isPending(b));
+    for (const d of drop) {
+      const k = keep.find((x) => same(d, x));
+      if (k) { dupes.push({ drop: d, keep: k }); taken.add(d.id); }
+      else { probable.push({ a: d, cands: keep, reason: 'different' }); taken.add(d.id); }
+    }
   }
 
   // 2. A record that "moved": one batch has it on day X, a later batch on a nearby day, and neither
@@ -68,7 +76,7 @@ export function diagnose(state, today) {
     const a = imported[i];
     if (!(isPending(a) || generic(a.merchant))) continue;
     const cands = imported.filter((b) => b.id !== a.id && !taken.has(b.id) && (b.importBatch || '') !== (a.importBatch || '') && acct(b.methodId) === acct(a.methodId)
-      && dirOf(b) === dirOf(a) && cents(b.amount) === cents(a.amount) && dOf(b) !== dOf(a) && Math.abs(diffDays(dOf(a), dOf(b))) <= 3
+      && dirOf(b) === dirOf(a) && cents(b.amount) === cents(a.amount) && dOf(b) !== dOf(a) && !(a.ref && b.ref && String(a.ref) !== String(b.ref)) && Math.abs(diffDays(dOf(a), dOf(b))) <= 3
       && covers(b.importBatch, dOf(a)) && !imported.some((x) => x.importBatch === b.importBatch && x.id !== b.id && dOf(x) === dOf(a) && cents(x.amount) === cents(a.amount)));
     if (cands.length === 1 && isPending(a)) { dupes.push({ drop: a, keep: cands[0], moved: true }); taken.add(a.id); }
     else if (cands.length) probable.push({ a, cands });

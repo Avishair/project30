@@ -583,7 +583,8 @@ export function reconcile(cands, existing, methodsByType = {}) {
   const freeCands = cands.filter(free);
   const orphans = [];
   for (const list of byMethod.values()) for (const t of list) if (!used.has(t.id) && (isPendingRec(t) || inRange(dOf(t)))) orphans.push(t);
-  const near = (a, b) => cents(a.amount) === cents(b.amount) && dirOf(a) === dirOf(b) && acct(a.methodId) === acct(b.methodId) && Math.abs(diffDays(dOf(a), dOf(b))) <= 3 && sameCard(a, b);
+  // Two different bank references are two different transactions, whatever the date and amount.
+  const near = (a, b) => cents(a.amount) === cents(b.amount) && dirOf(a) === dirOf(b) && acct(a.methodId) === acct(b.methodId) && Math.abs(diffDays(dOf(a), dOf(b))) <= 3 && sameCard(a, b) && !(a.ref && b.ref && String(a.ref) !== String(b.ref));
   for (const t of orphans) {
     const cs = freeCands.filter((c) => free(c) && near(c.tx, t));
     if (!cs.length) continue;

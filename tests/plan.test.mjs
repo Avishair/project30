@@ -13,7 +13,9 @@ const NOW = Date.parse('2026-12-18T12:00:00+02:00');
 function state(over = {}) {
   const s = {
     settings: { ...defaultSettings(), overdraftLimit: 10000, creditChargeDay: 10, ...(over.settings || {}) },
-    methods: [{ id: 'bank', type: 'bank' }, { id: 'debit', type: 'debit' }, { id: 'credit', type: 'credit' }],
+    // The card exists but this history is bank-only, so it is archived: an active card with no card
+    // data would (rightly) leave no full cycle (QA finding 4).
+    methods: [{ id: 'bank', type: 'bank' }, { id: 'debit', type: 'debit' }, { id: 'credit', type: 'credit', archived: true }],
     categories: [
       { id: 'rent', name: 'שכירות', group: 'fixed', budget: 3500, linkedRecurringId: 'r-rent' },
       { id: 'food', name: 'סופר ומכולת', group: 'variable', budget: 500 },
@@ -32,6 +34,7 @@ function state(over = {}) {
   return s;
 }
 let n = 0;
+const APPROVED = { keys: [F.cycleOf(TODAY, 5).key], targets: [], approvedAt: NOW };
 const r = (x) => Math.round(x * 100) / 100;
 const tx = (date, cat, amount, merchant, extra = {}) => ({ id: 't' + (++n), kind: 'expense', amount, date, categoryId: cat, merchant, methodId: 'debit', createdAt: 1, ...extra });
 function history3({ outSpike = false } = {}) {
@@ -101,6 +104,8 @@ await test('plan: missing data gives no numbers, only what is missing', () => {
 });
 await test('capacity: limited by the budget when cash is fine', () => {
   const s = state({ transactions: history3(), anchors: [{ id: 'a', amount: 3000, at: Date.parse('2026-12-18T09:00:00+02:00') }] });
+  assert.equal(P.spendingCapacity(s, TODAY, undefined, { now: NOW }).status, 'estimate', 'no approved plan: an estimate only');
+  s.settings.plan = APPROVED;
   const c = P.spendingCapacity(s, TODAY, undefined, { now: NOW });
   assert.equal(c.status, 'ok'); assert.equal(c.limitBy === 'budget' || c.limitBy === 'plan', true, c.limitBy);
   assert.ok(c.essentialsTotal > 0, 'essentials are counted in the base, once');
@@ -115,6 +120,7 @@ await test('capacity: limited by cash when the bank would cross its limit; low p
 await test('capacity: categories with no budget use the recommended one (no manual budgeting)', () => {
   const s = state({ transactions: history3() });
   for (const c of s.categories) if (c.group === 'variable') c.budget = 0;
+  s.settings.plan = APPROVED;
   const c = P.spendingCapacity(s, TODAY, undefined, { now: NOW });
   assert.equal(c.status, 'ok'); assert.ok(c.rows.every((x) => x.fromRec));
 });

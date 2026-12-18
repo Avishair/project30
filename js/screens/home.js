@@ -41,17 +41,19 @@ function finance(state, t, pref) {
   const amountText = ok ? fmtMoney(cap.amount) : '';
   const head = ok
     ? h('div', { class: `amount money${amountText.length > 8 ? ' long' : ''}${amountText.length > 10 ? ' xlong' : ''}` }, h('bdi', null, amountText))
-    : h('div', { class: 'fin-missing' }, 'עדיין אין אומדן אמין.');
+    : cap.status === 'estimate'
+      ? h('div', { class: 'fin-missing' }, 'אומדן בלבד, עד אישור תוכנית: ', M(cap.estimate))
+      : h('div', { class: 'fin-missing' }, 'עדיין אין אומדן אמין.');
   const top = h('div', { class: 'fin-top' },
     h('div', { class: 'fin-text' },
       h('div', { class: 'fin-label' }, 'אפשר להוציא עד המשכורת'),
       h('div', { class: 'fin-meta2', style: { marginTop: 0 } }, 'להוצאות גמישות, אחרי צרכים וחיובים ידועים'),
       head,
       h('div', { class: 'fin-meta' }, h('span', { class: 'nw' }, `משכורת ב-${fmtDate(f.salaryDate)}`), h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', { class: 'nw' }, `עוד ${f.days} ימים`)),
-      h('div', { class: 'fin-meta2' }, srcTag(ok && cap.approved ? 'calc' : 'estimate'), ok && !cap.approved ? h('span', null, ' התוכנית עוד לא אושרה. ', h('a', { class: 'link', href: '#/fin/budget' }, 'לתוכנית')) : null)),
+      h('div', { class: 'fin-meta2' }, srcTag(ok && cap.approved ? 'calc' : 'estimate'), cap.status === 'estimate' ? h('span', null, ' התוכנית עוד לא אושרה. ', h('a', { class: 'link', href: '#/fin/budget' }, 'לתוכנית')) : null)),
     h('div', { class: 'fin-plant' }, plant('home', { motion: 'enter' })));
   const notes = [];
-  if (!ok) for (const bl of cap.blockers) notes.push(h('p', { class: 'fin-note warn-line' }, `${bl.text}. `, h('a', { class: 'link', href: bl.code === 'stale' ? '#/fin/import' : '#/fin/tx?filter=review' }, bl.action)));
+  if (!ok) for (const bl of cap.blockers) notes.push(h('p', { class: 'fin-note warn-line' }, `${bl.text}. `, h('a', { class: 'link', href: bl.code === 'stale' || bl.code === 'card' ? '#/fin/import' : '#/fin/tx?filter=review' }, bl.action)));
   if (ok) {
     const by = cap.binding?.kind;
     if (by === 'floor') notes.push(h('p', { class: 'fin-note' }, 'בתקציב הגמיש נשארו ', M(cap.budgetLeft), ', אבל כרגע מתאפשרים ', M(cap.amount), `: ב-${fmtDate(cap.binding.date)} העו״ש מגיע למסגרת הבנק.`));
@@ -59,7 +61,9 @@ function finance(state, t, pref) {
     else notes.push(h('p', { class: 'fin-note' }, 'מה שנשאר בתקציב הגמיש. החיובים והצרכים החיוניים עד המשכורת כבר מכוסים.'));
   }
   if (cap.gap > 0) notes.push(h('p', { class: 'fin-note warn-line' }, 'החיובים והצרכים החיוניים עד המשכורת לא מכוסים: חסרים ', M(cap.gap), cap.binding?.date ? ` עד ${fmtDate(cap.binding.date)}` : '', '. ', h('a', { class: 'link', href: '#/fin/budget' }, 'מה אפשר לעשות')));
-  if (cap.usesOverdraft != null) notes.push(h('p', { class: 'fin-note' }, 'הכיסוי נשען על שימוש מתוכנן במינוס, עד ', M(cap.usesOverdraft), '. מסגרת הבנק עצמה לא נספרת ככסף.'));
+  if (cap.usesOverdraft != null) notes.push(h('p', { class: 'fin-note warn-line' }, `הוצאת כל ${ok ? 'הסכום' : 'האומדן'} תוריד את העו״ש למינוס, עד `, M(cap.usesOverdraft), cap.usesOverdraftDate ? ` ב-${fmtDate(cap.usesOverdraftDate)}` : '', '. מסגרת הבנק עצמה לא נספרת ככסף.'));
+  for (const n of cap.notes || []) notes.push(h('p', { class: 'fin-note' }, `${n.text}. `, h('a', { class: 'link', href: '#/fin/import' }, 'ייבוא קובץ עדכני')));
+  if (cap.sensitivity) notes.push(h('p', { class: 'fin-note' }, srcTag('forecast'), ` יעד סוף המחזור חל אחרי המשכורת, ולכן החישוב נשען עליה. בלי המשכורת: `, M(cap.sensitivity.withoutIncome), '.'));
   // A separate scenario, never added to the number above.
   notes.push(h('p', { class: 'fin-note' }, srcTag('forecast'), ' אם אמשיך בהרגלים: הוצאות צפויות ', M(-f.estimate), ', ונקודת השפל ', M(f.free), ` ב-${fmtDate(f.lowDate)}.`));
   const cell = (k, v, id, tag, sub) => (pref.vis(id) ? h('div', { class: 'cell' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, M(v)), sub ? h('div', { class: 'fin-meta2' }, sub) : null, srcTag(tag)) : null);

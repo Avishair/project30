@@ -32,6 +32,9 @@ jobs:
           node tests/crypto.test.mjs
           node tests/insights.test.mjs
           node tests/security.test.mjs
+          node tests/plan.test.mjs
+          node tests/spec_numbers.test.mjs
+          node tests/qa_regressions.test.mjs
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

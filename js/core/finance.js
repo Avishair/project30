@@ -165,6 +165,7 @@ export function spendingByCategory(state, cycleKey, { from, to } = {}) {
   const map = {};
   const { settled } = reimbursementPlan(state);
   for (const tx of state.transactions || []) {
+    if (tx.trashedAt) continue;
     for (const s of budgetSlices(tx, sd, settled[tx.id] || 0)) {
       if (s.cycleKey !== cycleKey) continue;
       if (from && s.date < from) continue;
@@ -208,6 +209,7 @@ export function budgetSummary(state, today) {
   let uncategorised = 0;
   for (const tx of state.transactions || []) {
     const k = KINDS[tx.kind];
+    if (tx.trashedAt) continue;
     if (k && k.budget === 1 && !tx.categoryId && !(tx.splits && tx.splits.length) && cycleOf(tx.date, sd).key === cyc.key) uncategorised += personalAmount(tx);
   }
   const sum = (f) => r2(rows.reduce((a, r) => a + f(r), 0));
@@ -309,6 +311,7 @@ export function estimatedBalance(state, today) {
   let bal = anchor.amount, count = 0;
   const movements = [];
   for (const tx of state.transactions || []) {
+    if (tx.trashedAt) continue;
     const e = bankEffect(tx, state);
     if (!e || e.date > today) continue;
     if (includedInAnchor(tx, anchor, tz)) continue;
@@ -449,24 +452,54 @@ export const median = (a) => { if (!a.length) return null; const s = a.slice().s
 // Completed cycles that are fully covered by every payment source you import (bank file and card
 // file): a cycle the card file does not cover is not a full cycle, even if the bank file does.
 // Partial cycles are never stretched into a full one (spec 5.1).
+export const COVER_GAP_DAYS = 14;
 export function coverage(state) {
-  const groups = { bank: [], card: [] };
+  // A source counts only by stretches it really covers, without holes:
+  //  - imported files: each file's own date range is covered (union of the ranges);
+  //  - without imports: entries no more than 14 days apart form one stretch (two far-apart entries
+  //    are two stretches, not everything in between).
+  // The card is a required source whenever you have a card (an active credit method or card data):
+  // a cycle without card coverage is not a full cycle.
+  const txDates = { bank: [], card: [] }, ranges = { bank: [], card: [] };
   for (const t of state.transactions || []) {
     if (t.trashedAt) continue;
     const mt = methodType(state, t.methodId);
     const g = t.viaCard || mt === 'credit' ? 'card' : mt === 'bank' || mt === 'debit' ? 'bank' : null;
-    if (g) groups[g].push(t.date);
+    if (g) txDates[g].push(t.date);
   }
-  // A source's coverage also comes from the imports' own date ranges.
-  for (const im of state.settings.imports || []) {
+  const imports = state.settings.imports || [];
+  const lastImport = { bank: null, card: null };
+  for (const im of imports) {
     const g = im.source === 'credit' ? 'card' : im.source === 'bank' ? 'bank' : null;
-    if (g && im.from) groups[g].push(im.from, im.to);
+    if (!g || !im.from) continue;
+    ranges[g].push([im.from, im.to || im.from]);
+    if (!lastImport[g] || (im.at || 0) > lastImport[g]) lastImport[g] = im.at || 0;
   }
-  const out = {};
-  for (const [g, ds] of Object.entries(groups)) if (ds.length) { ds.sort(); out[g] = { from: ds[0], to: ds[ds.length - 1] }; }
-  const present = Object.values(out);
-  if (!present.length) return { from: null, to: null, sources: out };
-  return { from: present.reduce((m, x) => (x.from > m ? x.from : m), present[0].from), to: present.reduce((m, x) => (x.to < m ? x.to : m), present[0].to), sources: out };
+  const merge = (list, gap) => {
+    const out = [];
+    for (const [a, b] of list.slice().sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))) {
+      const last = out[out.length - 1];
+      if (last && diffDays(last[1], a) <= gap) { if (b > last[1]) last[1] = b; } else out.push([a, b]);
+    }
+    return out;
+  };
+  const sources = {};
+  for (const g of ['bank', 'card']) {
+    const segs = ranges[g].length ? merge(ranges[g], 1) : merge(txDates[g].map((d) => [d, d]), COVER_GAP_DAYS);
+    if (!segs.length) continue;
+    const cur = segs[segs.length - 1];
+    sources[g] = { from: cur[0], to: cur[1], segments: segs, byImport: ranges[g].length > 0, lastImportAt: lastImport[g] };
+  }
+  const hasCard = (state.methods || []).some((m) => m.type === 'credit' && !m.archived) || txDates.card.length > 0 || ranges.card.length > 0;
+  const required = ['bank', ...(hasCard ? ['card'] : [])];
+  const missingSources = required.filter((g) => !sources[g]);
+  if (!Object.keys(sources).length) return { from: null, to: null, sources, required, missingSources };
+  // Common coverage: the latest unbroken stretch that every required source covers.
+  if (missingSources.length && !sources.bank && !sources.card) return { from: null, to: null, sources, required, missingSources };
+  const present = required.filter((g) => sources[g]).map((g) => sources[g]);
+  const from = present.reduce((m, x) => (x.from > m ? x.from : m), present[0].from);
+  const to = present.reduce((m, x) => (x.to < m ? x.to : m), present[0].to);
+  return { from, to: to < from ? from : to, sources, required, missingSources, full: !missingSources.length && to >= from };
 }
 
 export function history(state, today, max = 6) {
@@ -478,7 +511,8 @@ export function history(state, today, max = 6) {
   for (let i = 1; i <= 24 && cycles.length < max; i++) {
     const c = cycleByKey(shiftCycleKey(cur.key, -i), sd);
     if (c.end < cov.from) break;
-    if (c.start >= cov.from && c.end <= cov.to) cycles.push({ ...c, scale: 1, partial: false });
+    // full only if every required source covers it without a hole
+    if (cov.full && c.start >= cov.from && c.end <= cov.to) cycles.push({ ...c, scale: 1, partial: false });
   }
   const covStart = cov.from > cur.start ? cov.from : cur.start;
   return { cycles, dataStart: cov.from, current: cur, currentDays: diffDays(covStart, today) + 1, coverage: cov,
@@ -557,6 +591,17 @@ export function habits(state, today) {
   return { ...H, byCategory: out };
 }
 
+// The bank charges of one card transaction: one charge, or one per installment (each on its own
+// month), so a purchase whose first installment already passed still has its later ones ahead.
+export function cardCharges(tx, firstCharge) {
+  if (!firstCharge) return [];
+  if (tx.installments > 1 && !tx.installmentNo) {
+    const n = Math.max(1, Number(tx.installments));
+    return Array.from({ length: n }, (_, i) => ({ date: addMonths(firstCharge, i), amount: installmentShare(tx.amount, n, i), i }));
+  }
+  return [{ date: firstCharge, amount: Number(tx.amount), i: 0 }];
+}
+
 // One installment in whole agorot: 1,000 / 3 = 333.33, 333.33, 333.34 (the last takes the rest).
 export function installmentShare(amount, n, i) {
   const c = Math.round(Number(amount) * 100), per = Math.floor(c / n);
@@ -576,7 +621,7 @@ export function creditShareByCategory(state, today) {
   const tot = {}, card = {};
   for (const tx of state.transactions || []) {
     const k = KINDS[tx.kind];
-    if (!k || k.budget !== 1 || !tx.categoryId || tx.date < since) continue;
+    if (tx.trashedAt || !k || k.budget !== 1 || !tx.categoryId || tx.date < since) continue;
     const a = personalAmount(tx);
     tot[tx.categoryId] = (tot[tx.categoryId] || 0) + a;
     if (tx.viaCard || methodType(state, tx.methodId) === 'credit') card[tx.categoryId] = (card[tx.categoryId] || 0) + a;
@@ -623,6 +668,7 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
   }
   // Future-dated transactions
   for (const tx of state.transactions || []) {
+    if (tx.trashedAt) continue;
     const e = bankEffect(tx, state);
     if (!e || e.date <= today || e.date > horizon) continue;
     if (includedInAnchor(tx, eb.anchor, tz)) continue;
@@ -634,18 +680,16 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
   const chargeDay = Number(state.settings.creditChargeDay) || null;
   if (chargeDay) {
     const byDate = {};
+    // A charge counts if it is still ahead: not before today, not already inside the balance, within the horizon.
+    const ahead = (d) => d >= today && d > anchorDate && d <= horizon;
     for (const tx of state.transactions || []) {
+      if (tx.trashedAt) continue;
       if (!tx.viaCard && methodType(state, tx.methodId) !== 'credit') continue;
       const k = KINDS[tx.kind];
       if (!k) continue;
       const sign = k.budget === -1 || k.bank === 1 ? 1 : -1;
       const cd = tx.chargeDate || nextChargeDate(tx.date, chargeDay);
-      if (cd < today || cd <= anchorDate || cd > horizon) continue;
-      if (tx.installments > 1 && !tx.installmentNo) {
-        // manual installment purchase: one charge per month
-        const n = Math.max(1, Number(tx.installments));
-        for (let i = 0; i < n; i++) { const d = addMonths(cd, i); if (d <= horizon) byDate[d] = (byDate[d] || 0) + sign * installmentShare(tx.amount, n, i); }
-      } else byDate[cd] = (byDate[cd] || 0) + sign * tx.amount;
+      for (const { date, amount } of cardCharges(tx, cd)) if (ahead(date)) byDate[date] = (byDate[date] || 0) + sign * amount;
     }
     for (const [d, a] of Object.entries(byDate)) if (Math.abs(a) >= 0.01) events.push({ date: d, amount: r2(a), label: 'חיוב כרטיס אשראי צפוי (עסקאות שנרשמו)', source: 'card', kind: 'known', note: 'לפי עסקאות האשראי שכבר רשומות' });
   }
@@ -667,19 +711,23 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
   // Daily series
   const series = [];
   let bal = eb.balance, i = 0;
+  // Within a day the order of charges and credits is not known: charges first (the conservative
+  // order), so a credit due the same day never hides a moment below the limit. low = that moment.
   for (let d = today; d <= horizon; d = addDays(d, 1)) {
-    while (i < events.length && events[i].date === d) { bal = r2(bal + events[i].amount); i++; }
-    series.push({ date: d, balance: bal });
+    let low = bal;
+    while (i < events.length && events[i].date === d) { bal = r2(bal + events[i].amount); low = Math.min(low, bal); i++; }
+    series.push({ date: d, balance: bal, low });
   }
   const limit = Number(state.settings.overdraftLimit) || 0;
-  let min = series[0] || { date: today, balance: eb.balance };
-  for (const p of series) if (p.balance < min.balance) min = p;
+  const lowOf = (p) => (p.low != null ? p.low : p.balance);
+  let min = series[0] ? { ...series[0], balance: lowOf(series[0]) } : { date: today, balance: eb.balance };
+  for (const p of series) if (lowOf(p) < min.balance) min = { ...p, balance: lowOf(p) };
   const salary = nextSalary(state, today);
   let beforeSalary = null;
   if (salary && salary.date <= addDays(horizon, 1)) {
     const pts = series.filter((p) => p.date < salary.date);
-    const minBefore = pts.length ? pts.reduce((m, p) => (p.balance < m.balance ? p : m), pts[0]) : { date: today, balance: eb.balance };
-    beforeSalary = { salaryDate: salary.date, lowest: minBefore.balance, lowestDate: minBefore.date, endBalance: pts.length ? pts[pts.length - 1].balance : eb.balance };
+    const minBefore = pts.length ? pts.reduce((m, p) => (lowOf(p) < lowOf(m) ? p : m), pts[0]) : { date: today, balance: eb.balance };
+    beforeSalary = { salaryDate: salary.date, lowest: lowOf(minBefore), lowestDate: minBefore.date, endBalance: pts.length ? pts[pts.length - 1].balance : eb.balance };
   }
   // Overdraft exit: first date from which balance stays >= 0 through the horizon.
   let exitDate = null;
@@ -691,8 +739,8 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
   }
   return {
     unknown: false, start: eb, events, series, min, beforeSalary, salary,
-    overLimit: series.find((p) => p.balance < -limit) || null,
-    negative: series.find((p) => p.balance < 0) || null,
+    overLimit: series.find((p) => lowOf(p) < -limit) || null,
+    negative: series.find((p) => lowOf(p) < 0) || null,
     exitOverdraft: inOverdraftNow ? exitDate : 'none', limit, scenario, includeEstimates,
   };
 }
@@ -849,7 +897,7 @@ export function savingsBalance(state) {
   let bal = Number(state.settings.savingsOpening) || 0;
   for (const tx of state.transactions || []) {
     const k = KINDS[tx.kind];
-    if (k && k.savings) bal += k.savings * tx.amount;
+    if (!tx.trashedAt && k && k.savings) bal += k.savings * tx.amount;
   }
   return r2(bal);
 }
