@@ -4,8 +4,11 @@ assets/botanical/goals.png
 assets/botanical/home.png
 assets/botanical/menu.png
 assets/botanical/purchase.png
+assets/botanical/reflect.png
+assets/botanical/retry.png
 assets/botanical/success.png
 assets/botanical/tasks.png
+assets/botanical/thinking.png
 config.js
 css/app.css
 fonts/OFL-Heebo.txt
@@ -45,6 +48,7 @@ js/screens/import.js
 js/screens/index.js
 js/screens/more.js
 js/screens/quickadd.js
+js/screens/review.js
 js/screens/smart.js
 js/screens/suggestions.js
 js/screens/tasks.js

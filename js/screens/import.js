@@ -137,7 +137,7 @@ export function renderImport() {
     await store.putMany('transactions', all, { logText: `יובאו ${items.length} עסקאות${merged.length ? `, ${merged.length} מוזגו עם הזנות ידניות` : ''} (${batch})` });
     const imports = store.settings().imports || [];
     await store.put('settings', { ...store.settings(), imports: [{ id: batch, at: now, count: items.length, merged: merged.length, from: preview.stats.from, to: preview.stats.to }, ...imports].slice(0, 20) });
-    toast(`יובאו ${items.length} עסקאות${merged.length ? ` · ${merged.length} מוזגו` : ''}`, { action: 'ביטול ייבוא', ms: 10000, onAction: () => undoImport(batch) });
+    toast(`יובאו ${items.length} עסקאות${merged.length ? ` · ${merged.length} מוזגו` : ''}`, { plant: 'success', action: 'ביטול ייבוא', ms: 10000, onAction: () => undoImport(batch) });
     location.hash = '#/fin/tx?filter=review';
   }
 

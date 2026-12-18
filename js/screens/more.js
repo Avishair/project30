@@ -430,7 +430,7 @@ export function renderBackup() {
     h('section', { class: 'card glass' }, h('h2', null, 'גיבוי מוצפן לקובץ'),
       h('p', { class: 'small', style: { marginTop: 0 } }, 'קובץ JSON מוצפן עם כל הנתונים. לשחזור צריך את הביטוי הסודי או את מפתח השחזור. באייפון: בחר "שמירה בקבצים" ← iCloud Drive.'),
       h('div', { class: 'small muted mb' }, `גיבוי אחרון: ${s.lastBackupAt ? fmtInstant(s.lastBackupAt) : 'עדיין לא'}`),
-      h('button', { class: 'btn', onclick: async () => { const r = await backup.exportBackup(); if (r !== 'cancelled') toast('הגיבוי נוצר'); } }, 'יצירת גיבוי')),
+      h('button', { class: 'btn', onclick: async () => { const r = await backup.exportBackup(); if (r !== 'cancelled') toast('הגיבוי נוצר', { plant: 'success' }); } }, 'יצירת גיבוי')),
     h('section', { class: 'card glass' }, h('h2', null, 'שחזור מקובץ גיבוי'),
       h('label', { for: 'restore-file', class: 'btn secondary', style: { cursor: 'pointer' } }, 'בחירת קובץ גיבוי'), fileIn),
     h('section', { class: 'card glass' }, h('h2', null, 'בדיקת קובץ גיבוי'),

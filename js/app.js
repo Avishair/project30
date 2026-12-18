@@ -333,7 +333,12 @@ export function render(force = false) {
   const main = h('main', { class: 'main', id: 'main' });
   if (s.demoActive) main.append(h('div', { class: 'banner-demo' }, h('span', { class: 'pill amber' }, 'מוצגים נתוני ניסיון - אפשר למחוק אותם בהגדרות')));
   try { main.append(route.render(params)); }
-  catch (e) { console.error(e); main.append(h('div', { class: 'card glass' }, h('div', { class: 'notice red' }, 'שגיאה בהצגת המסך: ' + e.message))); }
+  catch (e) {
+    console.error(e);
+    main.append(h('section', { class: 'err-state', role: 'alert' }, h('div', { class: 'err-fig' }, plant('retry', { motion: 'enter' })),
+      h('div', null, h('h2', { class: 'hsec-title' }, 'המסך לא נטען'), h('p', { class: 'fin-note' }, 'שגיאה בהצגת המסך: ' + e.message + '. הנתונים לא שונו בהצגה.'),
+        h('div', { class: 'btn-row mt' }, h('button', { class: 'btn small primary', type: 'button', onclick: () => render(true) }, 'לנסות שוב'), h('a', { class: 'btn small secondary', href: '#/home' }, 'לבית')))));
+  }
   const seg1 = path.split('/')[1] || 'home';
   const top = seg1 === 'fin' ? 'fin' : seg1 === 'tasks' ? 'tasks' : ['goals', 'career', 'suggest'].includes(seg1) ? 'goals' : seg1 === 'home' ? 'home' : 'other';
   document.body.dataset.top = top;
@@ -399,6 +404,7 @@ export function openMenu() {
   const nav = (hash) => () => { location.hash = hash; };
   return listSheet('תפריט', [
     [null, 'חיפוש', () => openSearch()],
+    [null, 'הסיכום השבועי', nav('#/review')],
     [null, 'הגדרות', nav('#/settings')],
     [null, 'ייבוא עסקאות', nav('#/fin/import')],
     [null, 'גיבוי ושחזור', nav('#/backup')],

@@ -1,6 +1,6 @@
 // Career: income growth and professional development.
 import * as store from '../data/store.js';
-import { h, topbar, field, input, amountInput, select, seg, openSheet, toast, empty, icon, fmtDate, fmtMoney, num, progress, checkbox, confirmDialog } from '../ui.js';
+import { h, topbar, field, input, amountInput, select, seg, openSheet, toast, empty, icon, fmtDate, fmtMoney, num, progress, checkbox, confirmDialog, plant } from '../ui.js';
 import { today } from './common.js';
 import { uid } from '../core/model.js';
 import { tabs, allItems, taskRow, taskSheet } from './tasks.js';
@@ -20,27 +20,38 @@ export function renderCareer(params) {
   const t = today();
   const careerGoals = store.all('goals').filter((g) => g.status !== 'archived' && /קריירה/.test(g.category || ''));
   const items = allItems().filter((it) => careerGoals.some((g) => g.id === it.goalId) || it.ref?.career).filter((it) => !it.cancelled);
-  const head = h('div', null, topbar('קריירה', { sub: 'הגדלת הכנסה והתפתחות מקצועית' }), tabs('career'),
-    h('div', { class: 'mb' }, seg([['overview', 'סקירה'], ['log', 'יומן הישגים'], ['talk', 'שיחת שכר'], ['opps', 'הזדמנויות']], tab, (v) => { tab = v; location.hash = `#/career?tab=${v}`; })));
+  // v3 identity: the thinking figure beside the title, salary against target as the lead number.
+  const head = h('div', null,
+    h('header', { class: 'page-head career-head' },
+      h('div', { class: 'ph-text' }, h('h1', null, 'קריירה'), h('div', { class: 'fin-meta2' }, 'הגדלת הכנסה והתפתחות מקצועית')),
+      h('div', { class: 'career-fig' }, plant('thinking', { motion: 'enter' }))),
+    tabs('career'),
+    h('div', { class: 'career-tabs' }, seg([['overview', 'סקירה'], ['log', 'יומן הישגים'], ['talk', 'שיחת שכר'], ['opps', 'הזדמנויות']], tab, (v) => { tab = v; location.hash = `#/career?tab=${v}`; })));
   let body;
   if (tab === 'overview') {
     const gap = sal.netTarget && sal.currentNet ? sal.netTarget - sal.currentNet : null;
     const open = items.filter((it) => !it.done).sort((a, b) => (a.date || '9') < (b.date || '9') ? -1 : 1);
     const reqs = all('request').sort((a, b) => (b.date || '') < (a.date || '') ? -1 : 1);
+    const M = (v) => (v ? h('span', { class: 'money' }, h('bdi', null, fmtMoney(v))) : '-');
     body = [
-      h('section', { class: 'card glass' }, h('h2', null, 'שכר מול יעד'),
-        h('div', { class: 'grid2' },
-          h('div', null, h('div', { class: 'small muted' }, 'נטו נוכחי'), h('div', { class: 'mid' }, sal.currentNet ? fmtMoney(sal.currentNet) : '-'), h('div', { class: 'tiny muted' }, `יעד ${sal.netTarget ? fmtMoney(sal.netTarget) : '-'} · מינימום ${sal.netMin ? fmtMoney(sal.netMin) : '-'}`)),
-          h('div', null, h('div', { class: 'small muted' }, 'ברוטו נוכחי'), h('div', { class: 'mid' }, sal.currentGross ? fmtMoney(sal.currentGross) : '-'), h('div', { class: 'tiny muted' }, `${sal.grossVerified ? 'אומת בתלוש' : 'טרם אומת'} · יעד ${sal.grossTarget ? fmtMoney(sal.grossTarget) : '-'} · רף מעבר ${sal.grossMinSwitch ? fmtMoney(sal.grossMinSwitch) : '-'}`))),
-        sal.currentNet && sal.netTarget ? h('div', { class: 'mt' }, progress(sal.currentNet / sal.netTarget, 'blue'), h('div', { class: 'tiny muted mt' }, gap > 0 ? `חסרים ${fmtMoney(gap)} נטו בחודש ליעד - ${fmtMoney(gap * 12)} בשנה.` : 'הגעת ליעד הנטו.')) : null,
-        h('div', { class: 'btn-row mt' }, h('a', { class: 'btn small secondary', href: '#/settings/general' }, 'עדכון שכר ויעדים'))),
-      h('div', { class: 'section-title between' }, h('span', null, 'אבני דרך ומשימות בקריירה'), h('button', { class: 'btn small secondary', onclick: () => taskSheet(null, { goalId: careerGoals[0]?.id }) }, 'משימה')),
-      open.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, open.slice(0, 10).map((it) => taskRow(it, t))) : empty('אין משימות פתוחות בקריירה.'),
-      h('div', { class: 'section-title' }, 'בקשות שכר וקידום'),
-      reqs.length ? h('div', { class: 'card glass list', style: { padding: 0 } }, reqs.map((r) => h('button', { class: 'row', onclick: () => requestSheet(r) },
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, `${fmtDate(r.date, { year: true })} · ${r.withWhom || ''}`), h('div', { class: 'meta' }, `${REQ_STATUS[r.status] || ''}${r.asked ? ' · ביקשתי ' + fmtMoney(r.asked) : ''}${r.followUp ? ' · מעקב ' + fmtDate(r.followUp) : ''}`)),
-        h('span', { class: `pill ${r.status === 'approved' ? 'green' : r.status === 'rejected' ? 'red' : 'amber'}` }, REQ_STATUS[r.status] || '')))) : empty('עדיין לא תועדה בקשה.', h('button', { class: 'btn small', onclick: () => requestSheet(null) }, 'תיעוד בקשה')),
-      reqs.length ? h('div', { class: 'btn-row mt' }, h('button', { class: 'btn small secondary', onclick: () => requestSheet(null) }, 'בקשה חדשה')) : null,
+      h('section', { class: 'career-hero' },
+        h('div', { class: 'ch-col' }, h('div', { class: 'fin-label' }, 'נטו נוכחי'), h('div', { class: 'ch-big' }, M(sal.currentNet)),
+          h('div', { class: 'fin-meta2' }, 'יעד ', M(sal.netTarget), ' · מינימום ', M(sal.netMin))),
+        h('div', { class: 'ch-col' }, h('div', { class: 'fin-label' }, 'ברוטו נוכחי'), h('div', { class: 'ch-mid' }, M(sal.currentGross)),
+          h('div', { class: 'fin-meta2' }, `${sal.grossVerified ? 'אומת בתלוש' : 'טרם אומת'} · יעד `, M(sal.grossTarget), ' · רף מעבר ', M(sal.grossMinSwitch))),
+        sal.currentNet && sal.netTarget ? h('div', { class: 'ch-bar' }, progress(sal.currentNet / sal.netTarget, 'blue'),
+          h('div', { class: 'fin-meta2' }, gap > 0 ? ['חסרים ', M(gap), ' נטו בחודש ליעד, ', M(gap * 12), ' בשנה.'] : 'הגעת ליעד הנטו.')) : h('p', { class: 'fin-note ch-bar' }, 'כשיוזנו שכר נוכחי ויעד, תופיע כאן ההתקדמות.'),
+        h('a', { class: 'link ch-link', href: '#/settings/general' }, 'עדכון שכר ויעדים')),
+      h('section', { class: 'hsec' },
+        h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title' }, 'אבני דרך ומשימות'), h('button', { class: 'link', type: 'button', onclick: () => taskSheet(null, { goalId: careerGoals[0]?.id }) }, 'משימה חדשה')),
+        open.length ? h('div', { class: 'trows' }, open.slice(0, 10).map((it) => taskRow(it, t)))
+          : h('div', { class: 'empty-fig' }, plant('tasks', { motion: 'none' }), h('p', { class: 'fin-note' }, 'אין משימות פתוחות בקריירה.'))),
+      h('section', { class: 'hsec' },
+        h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title' }, 'בקשות שכר וקידום'), h('button', { class: 'link', type: 'button', onclick: () => requestSheet(null) }, 'בקשה חדשה')),
+        reqs.length ? h('div', { class: 'rows' }, reqs.map((r) => h('button', { class: 'erow', type: 'button', onclick: () => requestSheet(r) },
+          h('div', { class: 'grow' }, h('div', { class: 'erow-t pv' }, `${fmtDate(r.date, { year: true })} · ${r.withWhom || ''}`), h('div', { class: 'fin-meta2' }, `${REQ_STATUS[r.status] || ''}`, r.asked ? [' · ביקשתי ', M(r.asked)] : null, r.followUp ? ` · מעקב ${fmtDate(r.followUp)}` : null)),
+          h('span', { class: `status-dot ${r.status === 'approved' ? 'green' : r.status === 'rejected' ? 'red' : 'amber'}` }, REQ_STATUS[r.status] || ''))))
+          : h('p', { class: 'fin-note' }, 'עדיין לא תועדה בקשה.')),
     ];
   } else if (tab === 'log') {
     const entries = store.all('career').filter((x) => LOG_TYPES[x.type]).sort((a, b) => ((b.date || '') > (a.date || '') ? 1 : -1));
@@ -70,6 +81,7 @@ function logSheet(e0, type = 'achievement') {
       ev.preventDefault();
       if (!title.value.trim()) return toast('נא למלא כותרת');
       await store.put('career', { ...e, type: tp, title: title.value.trim(), date: date.value, client: client.value.trim(), from: from.value.trim(), details: details.value, impact: impact.value }, { logText: `קריירה - ${LOG_TYPES[tp]}: ${title.value}` });
+      if (!e0) toast(`נרשם ביומן: ${LOG_TYPES[tp]}`, { plant: 'success' });
       api.close();
     } }, h('div', { class: 'field' }, seg(Object.entries(LOG_TYPES), tp, (v) => { tp = v; })),
       field('כותרת', title), h('div', { class: 'grid2' }, field('תאריך', date), field('לקוח / פרויקט', client)), field('ממי', from), field('פרטים', details), field('השפעה / תוצאה', impact),

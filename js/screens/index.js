@@ -8,6 +8,7 @@ import { renderDashboard } from './dashboard.js';
 import { renderTasks } from './tasks.js';
 import { renderCareer } from './career.js';
 import { renderSuggestions } from './suggestions.js';
+import { renderReview } from './review.js';
 
 const r = (render) => ({ render });
 export const routes = {
@@ -25,6 +26,7 @@ export const routes = {
   '/tasks': r(renderTasks),
   '/career': r(renderCareer),
   '/suggest': r(renderSuggestions),
+  '/review': r(renderReview),
   '/goals/doc/edit': { render: renderDocEditor, sticky: true },
   '/more': r(M.renderMore),
   '/settings': r(M.renderSettings),

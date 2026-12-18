@@ -5,6 +5,7 @@ import { h, topbar, field, input, amountInput, select, seg, openSheet, toast, nu
 import { S, today } from './common.js';
 import { uid } from '../core/model.js';
 import { goalsTabs } from './goaldoc.js';
+import { markRecent, isRecent, sinceRecent } from './tasks.js';
 
 const STATUS = { active: 'פעילה', paused: 'מושהית', done: 'הושלמה', archived: 'בארכיון' };
 
@@ -30,11 +31,13 @@ export function renderGoals(params) {
     const m = F.goalMetric(g, state, t);
     const ms = g.milestones || [];
     const done = ms.filter((x) => x.done).length;
-    const open = ms.filter((x) => !x.done).sort((a, b) => ((a.date || '9') < (b.date || '9') ? -1 : 1)).slice(0, 3);
+    const open = ms.filter((x) => !x.done || isRecent(`${g.id}/${x.id}`)).sort((a, b) => ((a.date || '9') < (b.date || '9') ? -1 : 1)).slice(0, 3);
     const pct = m.pct != null ? Math.round(m.pct * 100) : ms.length ? Math.round((done / ms.length) * 100) : null;
     return h('section', { class: 'gfocus' },
       h('div', { class: 'gf-text' },
-        h('div', { class: 'fin-label' }, 'במיקוד'),
+        h('div', { class: 'between gf-top' }, h('div', { class: 'fin-label' }, 'במיקוד'),
+          (g.status === 'active' || g.status === 'paused') && ordered.length > 1 ? h('span', { class: 'gr-order' },
+            h('button', { class: 'link small-link', type: 'button', onclick: () => move(g, 1) }, icon('down', 14), 'להוריד בעדיפות')) : null),
         h('button', { class: 'gf-name pv', type: 'button', onclick: () => goalSheet(g) }, g.name),
         m.pct != null
           ? [h('div', { class: `gf-val ${isMoney(g) ? 'money' : 'num'}` }, h('bdi', null, fmtV(g, m.current))), h('div', { class: 'fin-meta2' }, 'מתוך ', h('span', { class: isMoney(g) ? 'money' : 'num' }, h('bdi', null, fmtV(g, m.target))))]
@@ -45,10 +48,10 @@ export function renderGoals(params) {
         h('div', { class: 'gbar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct), 'aria-label': m.pct != null ? 'התקדמות מול היעד' : 'אבני דרך שהושלמו' }, h('span', { style: { width: `${pct}%` } })),
         h('div', { class: 'between' }, h('span', { class: 'fin-meta2' }, m.pct != null ? `${pct}% מהיעד` : `${pct}% מאבני הדרך`), h('button', { class: 'link', type: 'button', onclick: () => goalSheet(g) }, 'למטרה'))) : h('div', { class: 'gf-bar' }, h('button', { class: 'link', type: 'button', onclick: () => goalSheet(g) }, 'למטרה')),
       open.length ? h('div', { class: 'gf-steps' }, h('div', { class: 'fin-label' }, 'הצעדים הבאים'),
-        open.map((x) => h('div', { class: 'trow' },
+        open.map((x) => h('div', { class: `trow${x.done ? ' completing' : ''}`, style: x.done ? `--el:${sinceRecent(`${g.id}/${x.id}`)}ms` : null },
           h('button', { class: 'tcheck', type: 'button', role: 'checkbox', 'aria-checked': 'false', 'aria-label': 'סימון אבן הדרך כבוצעה', onclick: async (e) => {
-            const r = e.currentTarget.closest('.trow'); r.classList.add('completing');
-            try { await toggleMs(g, x.id, true); toast('אבן הדרך הושלמה', { plant: 'success', action: 'ביטול', onAction: () => toggleMs(g, x.id, false) }); } catch (ex) { r.classList.remove('completing'); toast(ex.message); }
+            const r = e.currentTarget.closest('.trow'); r.classList.add('completing'); r.style.setProperty('--el', '0ms');
+            try { markRecent(`${g.id}/${x.id}`); await toggleMs(g, x.id, true); toast('אבן הדרך הושלמה', { plant: 'success', action: 'ביטול', onAction: () => toggleMs(g, x.id, false) }); } catch (ex) { r.classList.remove('completing'); toast(ex.message); }
           } }, h('span', { class: 'tc-ring', 'aria-hidden': 'true' }, icon('check', 14))),
           h('div', { class: 'tbody' }, h('span', { class: 'ttitle pv' }, x.title), x.date ? h('span', { class: `tmeta${x.date < t ? ' neg' : ''}` }, fmtDate(x.date)) : null)))) : null);
   };
@@ -76,6 +79,11 @@ export function renderGoals(params) {
     rest.length ? h('div', { class: 'grows' }, rest.map(row)) : h('p', { class: 'fin-note' }, show === 'archived' ? 'אין מטרות בארכיון.' : focusGoal ? 'אין מטרות נוספות כרגע.' : 'עוד לא הוגדרו מטרות. אפשר להוסיף ידנית או לייבא מקובץ נתוני הפתיחה.'));
   const note = h('p', { class: 'fin-meta2 mt' }, 'אחוזי התקדמות מוצגים רק למטרות שאפשר למדוד במספר. קרן הביטחון מחושבת לפי כסף שנצבר בפועל.');
   const top = [head, goalsTabs('goals')];
+  if (!goals.length && show !== 'archived') {
+    return h('div', { class: 'goals-page' }, top, h('section', { class: 'empty-fig big' }, plant('goals', { motion: 'enter' }),
+      h('div', null, h('h2', { class: 'hsec-title' }, 'עוד אין מטרות'), h('p', { class: 'fin-note' }, 'מטרה אחת במיקוד מספיקה כדי להתחיל. אפשר להוסיף ידנית או לייבא מקובץ נתוני הפתיחה.'),
+        h('button', { class: 'btn small primary mt', type: 'button', onclick: () => goalSheet(null) }, 'מטרה חדשה'))));
+  }
   if (wide) return h('div', { class: 'goals-page wide' }, top, h('div', { class: 'mtop' }, focusGoal ? focus(focusGoal) : h('div'), h('div', null, agenda)), note);
   return h('div', { class: 'goals-page' }, top, focusGoal ? focus(focusGoal) : null, agenda, note);
 }
@@ -135,6 +143,7 @@ export function goalSheet(g0) {
       if (g0) for (const k of ['name', 'targetDate', 'status', 'targetValue', 'metricSource', 'currentValue']) if (String(g0[k] ?? '') !== String(out[k] ?? '')) changes.push(`${k}: ${g0[k] ?? '-'} → ${out[k] ?? '-'}`);
       out.history = [...(g.history || []), { at: Date.now(), text: g0 ? (changes.join(' · ') || 'עודכנה') : 'נוצרה' }].slice(-200);
       await store.put('goals', out, { logText: `${g0 ? 'עודכנה' : 'נוספה'} מטרה: ${out.name}` });
+      if (!g0) toast('המטרה נוספה', { plant: 'success' });
       api.close();
     } },
       field('שם המטרה', name), field('תיאור', desc), field('למה זה חשוב לי', why),

@@ -329,8 +329,8 @@ export function isPrivate() { return typeof document !== 'undefined' && document
 // Privacy mode: amounts written inside sentences ("מסגרת ₪3,000") are wrapped, on screen only, in
 // the same hidden .money element, so they are neither shown nor announced. Data and calculations
 // are untouched; inputs are not text nodes and are handled in CSS.
-const AMOUNT_RE = /-?₪\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?₪/g;
-const HAS_AMOUNT = /₪\s?\d|\d\s?₪/;
+const AMOUNT_RE = /-?₪\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?₪|\d+(?:\.\d+)?\s?%/g;
+const HAS_AMOUNT = /₪\s?\d|\d\s?₪|\d\s?%/;
 export function maskAmounts(root) {
   if (!root || !isPrivate()) return;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -348,9 +348,15 @@ export function maskAmounts(root) {
     if (last < node.data.length) frag.append(node.data.slice(last));
     node.replaceWith(frag);
   }
+  // Links that carry a merchant or search text in their address get a neutral name, so a screen
+  // reader never falls back to reading the address.
+  if (document.body.dataset.pvScope === 'content') for (const el of root.querySelectorAll?.('a[href*="?q="]') || []) el.setAttribute('aria-label', 'פריט מוסתר במצב פרטיות');
+  // Progress bars carry their value for screen readers; in privacy mode they keep only their name.
+  for (const el of root.querySelectorAll?.('[role=progressbar]') || []) { el.removeAttribute('aria-valuenow'); el.removeAttribute('aria-valuetext'); }
+  if (root.getAttribute?.('role') === 'progressbar') { root.removeAttribute('aria-valuenow'); root.removeAttribute('aria-valuetext'); }
   // Element names given by attribute are not text nodes
   for (const el of root.querySelectorAll?.('[aria-label], [title]') || []) {
-    for (const a of ['aria-label', 'title']) { const v = el.getAttribute(a); if (v && /₪\s?\d|\d\s?₪/.test(v)) el.setAttribute(a, v.replace(AMOUNT_RE, 'סכום מוסתר')); }
+    for (const a of ['aria-label', 'title']) { const v = el.getAttribute(a); if (v && HAS_AMOUNT.test(v)) el.setAttribute(a, v.replace(AMOUNT_RE, 'ערך מוסתר')); }
   }
 }
 let maskObserver = null;

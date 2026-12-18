@@ -462,6 +462,19 @@ await test('import: a Unicode minus sign (U+2212) from a bank file is a negative
   assert.equal(res.candidates[0].tx.kind, res.candidates[1].tx.kind, 'both are money going out');
 });
 
+await test('afford: card installments - each cycle carries only its own payment', () => {
+  const s = baseState({ settings: { creditChargeDay: 10 } });
+  const one = F.affordCheck(s, TODAY, { amount: 1200, categoryId: 'fun', date: TODAY, methodId: 'credit', installments: 1 });
+  const three = F.affordCheck(s, TODAY, { amount: 1200, categoryId: 'fun', date: TODAY, methodId: 'credit', installments: 3 });
+  assert.equal(three.charges.length, 3, 'three charges');
+  assert.equal(three.charges.reduce((a, c) => a + c.amount, 0), 1200, 'the payments add up to the price');
+  assert.ok(three.charges[0].date < three.charges[1].date && three.charges[1].date < three.charges[2].date, 'one charge per month, in order');
+  if (one.nextBefore && three.nextAfter && one.nextAfter) {
+    assert.equal(Math.round(one.nextBefore.free - three.nextAfter.free), 400, 'the next cycle drops by one payment, not the full price');
+    assert.equal(Math.round(one.nextBefore.free - one.nextAfter.free), 1200, 'a single payment hits the next cycle in full');
+  }
+});
+
 console.log(results.map((r) => r.join('  ')).join('\n'));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

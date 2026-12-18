@@ -13,6 +13,13 @@ let view = 'today';
 
 export function tabs(active) { return goalTabs(active); }
 
+// Items completed a moment ago stay in place for ~1.4s, so the check animation is seen to the end
+// even though the save re-renders the list at once. Display only: the item is already saved as done.
+const recent = new Map();
+export function markRecent(key) { recent.set(key, Date.now()); setTimeout(() => { recent.delete(key); store.emit(); }, 1400); }
+export const isRecent = (key) => Date.now() - (recent.get(key) || 0) < 1400;
+export const sinceRecent = (key) => Date.now() - (recent.get(key) || Date.now());
+
 // Unified items: real tasks + dated/undated milestones of active goals.
 export function allItems() {
   const goals = store.all('goals');
@@ -22,6 +29,7 @@ export function allItems() {
     if (g.status === 'archived') continue;
     for (const m of g.milestones || []) items.push({ kind: 'milestone', id: `${g.id}/${m.id}`, title: m.title, date: m.date || null, done: !!m.done, priority: Math.min(3, Math.max(1, Math.ceil((g.priority || 2) / 2))), goalId: g.id, goalName: g.name, ref: m, goal: g });
   }
+  for (const it of items) if (it.done && isRecent(it.id)) { it.done = false; it.completing = true; }
   return items;
 }
 
@@ -46,6 +54,7 @@ function inView(it, v, t) {
 }
 
 export async function toggleItem(it, done) {
+  if (done) markRecent(it.id); // before the save, whose re-render would otherwise drop the row at once
   if (it.kind === 'task') {
     await store.put('tasks', { ...it.ref, status: done ? 'done' : 'open', completedAt: done ? Date.now() : null }, { logText: `${done ? 'הושלמה' : 'נפתחה מחדש'} משימה: ${it.title}` });
   } else {
@@ -71,11 +80,11 @@ function when(date, t) {
 function row(it, t) {
   const late = it.date && it.date < t && !it.done;
   const subs = it.subtasks?.length ? `${it.subtasks.filter((s) => s.done).length}/${it.subtasks.length} תתי-משימות` : null;
-  const el = h('div', { class: `trow${it.done ? ' done' : ''}${late ? ' late' : ''}` });
-  const check = h('button', { class: 'tcheck', type: 'button', role: 'checkbox', 'aria-checked': String(it.done), 'aria-label': it.done ? 'בוצע. לחיצה תפתח מחדש' : 'סימון כבוצע',
+  const el = h('div', { class: `trow${it.done ? ' done' : ''}${it.completing ? ' completing' : ''}${late && !it.completing ? ' late' : ''}`, style: it.completing ? `--el:${sinceRecent(it.id)}ms` : null });
+  const check = h('button', { class: 'tcheck', type: 'button', role: 'checkbox', 'aria-checked': String(it.done || !!it.completing), 'aria-label': it.done ? 'בוצע. לחיצה תפתח מחדש' : 'סימון כבוצע',
     onclick: async () => {
       const done = !it.done;
-      el.classList.toggle('completing', done); check.setAttribute('aria-checked', String(done));
+      el.classList.toggle('completing', done); el.style.setProperty('--el', '0ms'); check.setAttribute('aria-checked', String(done));
       try { await toggleItem(it, done); } catch (e) { el.classList.remove('completing'); check.setAttribute('aria-checked', String(it.done)); toast(e.message); }
     } }, h('span', { class: 'tc-ring', 'aria-hidden': 'true' }, icon('check', 14)));
   el.append(check,
@@ -160,6 +169,7 @@ export function taskSheet(t0, preset = {}) {
       if (out.status !== 'done') out.completedAt = null;
       await store.put('tasks', out, { logText: `${t0 ? 'עודכנה' : 'נוספה'} משימה: ${out.title}` });
       api.close();
+      if (!t0) toast('המשימה נוספה', { plant: 'success' });
     };
     return h('form', { onsubmit: (e) => { e.preventDefault(); save(); } },
       field('משימה', title), field('תיאור', desc),

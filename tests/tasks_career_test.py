@@ -41,7 +41,7 @@ async def main():
         clip = await page.evaluate("navigator.clipboard.readText()")
         await page.screenshot(path='tests/shots/18-talk.png', full_page=True)
         await page.goto(URL+'#/career?tab=overview'); await page.wait_for_timeout(300)
-        await page.click('button:has-text("תיעוד בקשה")'); await page.fill('.sheet input[placeholder="עם מי"]', 'רותם')
+        await page.click('button:has-text("בקשה חדשה")'); await page.fill('.sheet input[placeholder="עם מי"]', 'רותם')
         await page.evaluate("document.querySelectorAll('.sheet input[type=date]')[1].value = '2027-01-17'"); await page.click('.sheet button[type=submit]'); await page.wait_for_timeout(500)
         follow = await page.evaluate("import('./js/data/store.js').then(s => s.all('tasks').filter(t=>t.title.includes('מעקב')).map(t=>t.dueDate))")
         await page.goto(URL+'#/career?tab=opps'); await page.wait_for_timeout(300)

@@ -117,7 +117,7 @@ export function updateBalance() {
         if (d.type === 'c') { const c = store.get('commitments', d.id); await store.put('commitments', { ...c, status: 'paid', paidAt: Date.now() }); }
         else await store.put('marks', { id: d.id, done: true });
       }
-      api.close(); toast('היתרה עודכנה');
+      api.close(); toast('היתרה עודכנה', { plant: 'success' });
     } }, err,
       h('p', { class: 'muted small', style: { marginTop: 0 } }, 'הקלד את היתרה שמופיעה עכשיו באפליקציית הבנק. תנועות שכבר ירדו כלולות בה.'),
       cur ? h('div', { class: 'small muted mb' }, `היתרה המשוערת כרגע: ${fmtMoney(cur.balance)}`) : null,
@@ -568,6 +568,10 @@ export function renderAfford() {
     if (r.freeBefore != null) rows.push(focus(cmp(`פנוי עד המשכורת${r.salary ? ` (${fmtDate(r.salary.date)})` : ''}`, M(r.freeBefore), M(r.freeAfter), r.freeBefore === r.freeAfter && r.hitsNextCycle ? 'החיוב יורד אחרי המשכורת' : null, r.freeAfter < 0 && r.freeBefore >= 0), !(r.hitsNextCycle && r.nextAfter)));
     if (r.nextBefore && r.nextAfter && r.hitsNextCycle) rows.push(focus(cmp(`פנוי במחזור הבא (${fmtDate(r.nextBefore.from)} עד ${fmtDate(r.nextBefore.to)})`, M(r.nextBefore.free), M(r.nextAfter.free), 'לפי המשכורת, החיובים הקבועים והאומדן, כולל חיוב הכרטיס', r.nextAfter.free < 0), true));
     if (r.category) rows.push(cmp(['נותר בתקציב ', h('span', { class: 'pv' }, r.category.name)], M(r.catLeftBefore), M(r.catLeftAfter), r.catLeftAfter < 0 ? 'חריגה מהתכנון' : null, r.catLeftAfter < 0));
+    if (r.charges.length > 1) {
+      const later = r.charges.filter((c) => !r.nextBefore || c.date > r.nextBefore.to);
+      if (later.length) rows.push(cmp('גם במחזורים שאחריו', '', [M(later[0].amount), later.length > 1 ? ` בכל חודש, ${later.length} חיובים עד ${fmtDate(later[later.length - 1].date)}` : ` ב-${fmtDate(later[0].date)}`], 'כל תשלום יורד במחזור שלו. התחזית של המחזורים האלה תלויה בהכנסות ובחיובים שעוד לא ידועים.'));
+    }
     if (r.charges.length) rows.push(cmp(r.charges.length > 1 ? `${r.charges.length} חיובים` : 'מתי יורד מהחשבון', '', r.charges.length > 1 ? [M(r.charges[0].amount), ` × ${r.charges.length}, החל מ-${fmtDate(r.charges[0].date)}`] : fmtDate(r.charges[0].date), r.methodType === 'credit' && r.bank?.creditTimingUnknown ? 'יום החיוב של הכרטיס לא הוגדר, ולכן הונח שהרכישה יורדת מיד.' : null));
     // The verdict shows the engine's own conclusion; the big number is what is left until salary after the purchase.
     if (!fig) fig = plant('purchase', { motion: 'enter' });

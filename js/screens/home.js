@@ -203,14 +203,16 @@ export function renderHome() {
   const lower = [['attention', () => attention(state, t)], ['tasks', () => agenda(t)], ['goals', () => focusGoal(state, t, wide)], ['insight', () => insight(state, t)]]
     .filter(([id]) => pref.vis(id)).sort((a, b) => pref.order(a[0]) - pref.order(b[0])).map(([, fn]) => fn()).filter(Boolean);
   const roadEl = road(state, t);
+  const reviewEl = h('section', { class: 'hsec' }, h('a', { class: 'review-link', href: '#/review' },
+    h('span', { class: 'grow' }, h('span', { class: 'hsec-title' }, 'הסיכום השבועי'), h('span', { class: 'fin-meta2', style: { display: 'block' } }, 'מה הושלם, מה דורש תשומת לב ומה הלאה')), icon('chevron', 18)));
   const fin = finance(state, t, pref);
   queueMicrotask(() => fitHero());
   if (wide) {
     return h('div', { class: 'home wide' }, head,
       h('div', { class: 'home-top' }, fin, actions()),
-      h('div', { class: 'home-lower' }, lower, roadEl));
+      h('div', { class: 'home-lower' }, lower, roadEl, reviewEl));
   }
-  return h('div', { class: 'home' }, head, fin, actions(), lower, roadEl);
+  return h('div', { class: 'home' }, head, fin, actions(), lower, roadEl, reviewEl);
 }
 
 // Keeps the amount, the ₪ sign and the plant from overlapping: shrink the plant to 72px,
