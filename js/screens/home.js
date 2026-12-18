@@ -29,8 +29,8 @@ function finance(state, t, pref) {
   const f = F.freeUntilSalary(state, t, { scenario: 'conservative' });
   if (f.status !== 'ok') return emptyFinance(state, f.status);
   const tz = state.settings.timezone;
-  const age = diffDays(isoOfInstant(f.anchorAt, tz), t);
-  const updated = age <= 0 ? 'עודכן היום' : age === 1 ? 'עודכן אתמול' : `עודכן לפני ${age} ימים`;
+  const age = diffDays(f.anchorDate, t);
+  const updated = (f.anchorFromFile ? 'יתרה מהבנק ' : '') + (age <= 0 ? (f.anchorFromFile ? 'מהיום' : 'עודכן היום') : age === 1 ? (f.anchorFromFile ? 'מאתמול' : 'עודכן אתמול') : f.anchorFromFile ? `מלפני ${age} ימים` : `עודכן לפני ${age} ימים`);
   const negative = f.free < 0;
   const showFree = pref.vis('projected');
   const amountText = fmtMoney(f.free);

@@ -475,6 +475,66 @@ await test('afford: card installments - each cycle carries only its own payment'
   }
 });
 
+
+// ---------- Balance from a bank file (1.4.1) ----------
+const LEUMI_HDR = ['תאריך', 'תאריך ערך', 'תיאור', 'אסמכתא', 'בחובה', 'בזכות', 'היתרה בש"ח'];
+const leumiUp = [LEUMI_HDR,
+  ['14/12/2026', '14/12/2026', 'משכורת', '1', '', '6000', '6500'],
+  ['16/12/2026', '16/12/2026', 'סופר', '2', '200', '', '6300'],
+  ['17/12/2026', '17/12/2026', 'העברה', '3', '300', '', '6000'],
+  ['17/12/2026', '17/12/2026', 'מקס איט', '4', '1000', '', '5000']];
+await test('file balance: oldest-first file gives the last balance and date', () => {
+  const hd = I.detectHeader(leumiUp);
+  assert.deepEqual(I.bankBalance(leumiUp, hd), { amount: 5000, date: '2026-12-17', checked: 3 });
+});
+await test('file balance: newest-first file gives the same answer', () => {
+  const down = [LEUMI_HDR, ...leumiUp.slice(1).reverse()];
+  const r = I.bankBalance(down, I.detectHeader(down));
+  assert.equal(r.amount, 5000); assert.equal(r.date, '2026-12-17');
+});
+await test('file balance: numbers that do not add up give no balance', () => {
+  const bad = leumiUp.map((r) => r.slice()); bad[3][6] = '9999';
+  assert.equal(I.bankBalance(bad, I.detectHeader(bad)), null);
+});
+await test('file balance: credit file (no balance column) gives none', () => {
+  const max = [['תאריך עסקה', 'שם בית העסק', 'סכום חיוב'], ['16/12/2026', 'קפה', '20']];
+  assert.equal(I.bankBalance(max, I.detectHeader(max)), null);
+});
+await test('file balance: movements in the file are not subtracted again; later ones are', () => {
+  const s = baseState({ settings: { creditChargeDay: 10 } });
+  s.anchors.push({ id: 'af', amount: 5000, at: Date.parse('2026-12-18T12:40:00+02:00'), asOf: '2026-12-17', source: 'import' });
+  s.transactions = [
+    { id: 'i1', kind: 'expense', amount: 200, methodId: 'bank', date: '2026-12-16', source: 'import', createdAt: Date.parse('2026-12-18T09:00:00+02:00') },
+    { id: 'i2', kind: 'transfer_out', amount: 300, methodId: 'bank', date: '2026-12-17', source: 'import', createdAt: Date.parse('2026-12-18T09:00:00+02:00') },
+    { id: 'm1', kind: 'expense', amount: 40, methodId: 'debit', date: '2026-12-18', source: 'manual', createdAt: Date.parse('2026-12-18T08:00:00+02:00') },
+  ];
+  const eb = F.estimatedBalance(s, '2026-12-18');
+  assert.equal(eb.balance, 4960, 'only the manual purchase from today (after the file) is subtracted');
+  assert.equal(F.anchorDateOf(s.anchors[1], 'Asia/Jerusalem'), '2026-12-17');
+});
+await test('file balance: a manual entry on the file day that is not in the file is still subtracted', () => {
+  const s = baseState();
+  s.anchors.push({ id: 'af', amount: 5000, at: Date.parse('2026-12-18T12:40:00+02:00'), asOf: '2026-12-17', source: 'import' });
+  s.transactions = [{ id: 'm2', kind: 'expense', amount: 25, methodId: 'debit', date: '2026-12-17', source: 'manual', createdAt: Date.parse('2026-12-18T10:00:00+02:00') }];
+  assert.equal(F.estimatedBalance(s, '2026-12-18').balance, 4975);
+});
+await test('file balance: fixed charges are counted from the file day, not the import moment', () => {
+  const s = baseState();
+  s.recurring = s.recurring.map((r) => (r.id === 'r-rent' ? { ...r, day: 18 } : r));
+  s.anchors.push({ id: 'af', amount: 5000, at: Date.parse('2026-12-18T12:40:00+02:00'), asOf: '2026-12-17', source: 'import' });
+  const f = F.freeUntilSalary(s, '2026-12-18', { scenario: 'conservative' });
+  assert.ok(f.events.some((e) => e.source === 'recurring' && e.id === 'r-rent@2026-12-18'), 'rent due today is still expected (not in the file yet)');
+  assert.equal(f.anchorDate, '2026-12-17'); assert.equal(f.anchorFromFile, true);
+});
+await test('typed balance: behaviour unchanged (same-day entries by time)', () => {
+  const s = baseState();
+  s.transactions = [
+    { id: 'b1', kind: 'expense', amount: 10, methodId: 'debit', date: TODAY, createdAt: anchorAt - 1000 },
+    { id: 'b2', kind: 'expense', amount: 20, methodId: 'debit', date: TODAY, createdAt: anchorAt + 1000 },
+  ];
+  assert.equal(F.estimatedBalance(s, TODAY).balance, 480);
+});
+
 console.log(results.map((r) => r.join('  ')).join('\n'));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

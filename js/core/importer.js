@@ -258,6 +258,48 @@ const BANK_PATTERNS = [
   { re: /העברה|\bbit\b|(^|[\s-])ביט|פייבוקס|paybox/i, kind: null, review: true, transfer: true },
 ];
 
+// The account balance after the file's last movement, read from a bank file's balance column.
+// The file may list movements oldest-first or newest-first; the order is worked out from the
+// arithmetic (previous balance + movement = balance). If the numbers do not add up, no balance
+// is returned: a wrong balance is worse than none.
+export function bankBalance(rows, header) {
+  const map = header?.map || {};
+  if (map.balance == null || map.date == null) return null;
+  const list = [];
+  for (let i = header.index + 1; i < rows.length; i++) {
+    const r = rows[i];
+    const date = parseDate(r[map.date]);
+    const bal = parseAmount(r[map.balance]);
+    if (!date || bal == null) continue;
+    let mv = null;
+    if (map.debit != null || map.credit != null) {
+      const d = parseAmount(r[map.debit]), c = parseAmount(r[map.credit]);
+      mv = d ? -Math.abs(d) : c ? Math.abs(c) : 0;
+    } else if (map.amount != null) {
+      const a = parseAmount(r[map.amount]); mv = a == null ? null : a;
+    }
+    if (mv == null) continue;
+    list.push({ date, bal, mv });
+  }
+  if (!list.length) return null;
+  const near = (a, b) => Math.abs(a - b) < 0.011;
+  if (list.length === 1) return { amount: list[0].bal, date: list[0].date, checked: 0 };
+  let up = 0, down = 0;
+  for (let i = 1; i < list.length; i++) {
+    if (near(list[i - 1].bal + list[i].mv, list[i].bal)) up++;
+    if (near(list[i].bal + list[i - 1].mv, list[i - 1].bal)) down++;
+  }
+  const pairs = list.length - 1;
+  const ok = (n) => n >= Math.max(1, Math.ceil(pairs * 0.9));
+  let last;
+  if (ok(up) && up >= down) last = list[list.length - 1];
+  else if (ok(down)) last = list[0];
+  else return null;
+  const maxDate = list.reduce((m, x) => (x.date > m ? x.date : m), list[0].date);
+  if (last.date !== maxDate) return null; // the last movement must also be the latest date
+  return { amount: Math.round(last.bal * 100) / 100, date: last.date, checked: pairs };
+}
+
 // Turn raw rows into candidate transactions. No storage side effects.
 export function buildCandidates(rows, { header, source, methodId, methodsByType = {}, rules, existing, anchorDate }) {
   const map = header.map;
@@ -354,7 +396,7 @@ export function buildCandidates(rows, { header, source, methodId, methodsByType 
     fp = `${fp}#${seenInFile[fp]}`;
     tx.fingerprint = fp;
     const dup = existingFp.get(fp) || null;
-    const cand = { tx, duplicateOf: dup ? dup.id : null, include: !dup, row: i + 1, action: dup ? 'skip' : 'new', match: null };
+    const cand = { tx, duplicateOf: dup ? dup.id : null, include: !dup, row: i + 1, rowDate: date, action: dup ? 'skip' : 'new', match: null };
     if (!dup) {
       const m = findManualMatch(tx, manual, claimed);
       if (m) {

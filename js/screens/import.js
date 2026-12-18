@@ -1,8 +1,7 @@
 // Import from bank / credit card files - parsed locally in the browser.
 import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
-import { fileToRows, parseDelimited, detectHeader, detectSource, buildCandidates, mergeImported, unmergeImported } from '../core/importer.js';
-import { isoOfInstant } from '../core/dates.js';
+import { fileToRows, parseDelimited, detectHeader, detectSource, buildCandidates, bankBalance, mergeImported, unmergeImported } from '../core/importer.js';
 import { h, append, topbar, field, select, seg, toast, fmtMoney, fmtDate, money, confirmDialog } from '../ui.js';
 import { S, catOptions, methodOptions } from './common.js';
 import { uid } from '../core/model.js';
@@ -14,6 +13,7 @@ export function renderImport() {
   const wrap = h('div');
   const stage = h('div');
   let rows = null, header = null, source = 'bank', methodId = null, preview = null, format = '';
+  let fileBal = null, useBal = false; // the balance read from a bank file, and whether to save it
 
   const fileInput = h('input', { type: 'file', accept: '.csv,.txt,.xlsx,.xls,.html,text/csv', class: 'sr-only', id: 'imp-file', onchange: async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -64,7 +64,10 @@ export function renderImport() {
     const st = S();
     const anchor = F.currentAnchor(st);
     const methodsByType = {}; for (const m of st.methods) if (!methodsByType[m.type]) methodsByType[m.type] = m.id;
-    preview = buildCandidates(rows, { header, source, methodId, methodsByType, rules: st.rules, existing: st.transactions, anchorDate: anchor && source === 'bank' ? isoOfInstant(anchor.at, st.settings.timezone) : null });
+    preview = buildCandidates(rows, { header, source, methodId, methodsByType, rules: st.rules, existing: st.transactions, anchorDate: anchor && source === 'bank' ? F.anchorDateOf(anchor, st.settings.timezone) : null });
+    fileBal = source === 'bank' ? bankBalance(rows, header) : null;
+    fileBal = fileBal ? { ...fileBal, older: !!anchor && fileBal.date < F.anchorDateOf(anchor, st.settings.timezone) } : null;
+    useBal = !!fileBal && !fileBal.older;
     drawPreview();
   }
 
@@ -110,18 +113,28 @@ export function renderImport() {
           line('טווח תאריכים', stats.from ? `${fmtDate(stats.from, { year: true })} - ${fmtDate(stats.to, { year: true })}` : '-'),
           line('שגיאות בפענוח', errors.length)),
         errors.length ? h('details', { class: 'more' }, h('summary', null, 'הצג שגיאות'), errors.slice(0, 30).map((e) => h('div', { class: 'tiny muted' }, `שורה ${e.row}: ${e.reason} - ${e.text}`))) : null,
+        source === 'bank' ? balanceBox() : null,
         source === 'credit' ? h('div', { class: 'notice blue small mt' }, 'עסקאות האשראי נספרות בתקציב. החיוב החודשי של הכרטיס בעו״ש נספר רק בתזרים, ולכן אין ספירה כפולה.') : null,
         h('div', { class: 'btn-row mt' },
-          h('button', { class: 'btn', onclick: () => commit() }, `ייבוא ${candidates.filter((c) => c.include).length} עסקאות`),
+          h('button', { class: 'btn', onclick: () => commit() }, candidates.some((c) => c.include) || !(fileBal && !fileBal.older) ? `ייבוא ${candidates.filter((c) => c.include).length} עסקאות` : 'עדכון היתרה מהקובץ'),
           h('button', { class: 'btn secondary', onclick: () => drawMapping() }, 'חזרה'))),
       candidates.length > 500 ? h('p', { class: 'tiny muted' }, 'מוצגות 500 הראשונות; כולן ייובאו לפי הסימון.') : null,
       list);
+  }
+  function balanceBox() {
+    if (!fileBal) return h('div', { class: 'notice small mt' }, header.map.balance != null ? 'לא הצלחתי לאמת את היתרה מהקובץ, ולכן היא לא תעודכן. אפשר לעדכן אותה ידנית ב"עדכון יתרה".' : 'בקובץ אין עמודת יתרה, ולכן היתרה לא תעודכן. אפשר לעדכן אותה ידנית ב"עדכון יתרה".');
+    if (fileBal.older) return h('div', { class: 'notice small mt' }, `היתרה בקובץ נכונה ל-${fmtDate(fileBal.date)}, וזה לפני היתרה ששמורה כבר. היא לא תעודכן.`);
+    const cb = h('input', { type: 'checkbox', checked: useBal, onchange: (e) => { useBal = e.target.checked; } });
+    return h('label', { class: 'check notice blue small mt' }, cb, h('span', null, 'לעדכן את יתרת העו״ש לפי הקובץ: ', h('b', { class: 'money' }, h('bdi', null, fmtMoney(fileBal.amount, { decimals: true }))), ', נכון ל-', h('bdi', null, fmtDate(fileBal.date)), '. כל התנועות בקובץ כבר כלולות ביתרה הזו, ולא יורדו ממנה שוב.'));
   }
   function line(l, v) { return h('div', { class: 'between' }, h('span', { class: 'muted' }, l), h('span', null, String(v))); }
 
   async function commit() {
     const chosen = preview.candidates.filter((c) => c.include && c.action !== 'skip');
-    if (!chosen.length) return toast('לא נבחרו עסקאות');
+    const saveBal = useBal && fileBal && !fileBal.older;
+    if (!chosen.length && !saveBal) return toast('לא נבחרו עסקאות');
+    // Every movement in the file is inside the file's balance.
+    if (saveBal) for (const c of chosen) if (c.rowDate && c.rowDate <= fileBal.date) c.tx.bankIncluded = true;
     await store.makeSnapshot('לפני ייבוא');
     const batch = uid('imp');
     const now = Date.now();
@@ -134,10 +147,11 @@ export function renderImport() {
       else items.push({ ...c.tx, id: uid('t'), importBatch: batch, createdAt: now });
     }
     const all = [...items, ...merged];
-    await store.putMany('transactions', all, { logText: `יובאו ${items.length} עסקאות${merged.length ? `, ${merged.length} מוזגו עם הזנות ידניות` : ''} (${batch})` });
+    if (all.length) await store.putMany('transactions', all, { logText: `יובאו ${items.length} עסקאות${merged.length ? `, ${merged.length} מוזגו עם הזנות ידניות` : ''} (${batch})` });
+    if (saveBal) await store.put('anchors', { id: uid('a'), amount: fileBal.amount, at: now, asOf: fileBal.date, source: 'import', importBatch: batch }, { logText: `עודכנה יתרת עו״ש מקובץ הבנק: ${fmtMoney(fileBal.amount)}, נכון ל-${fmtDate(fileBal.date)}` });
     const imports = store.settings().imports || [];
     await store.put('settings', { ...store.settings(), imports: [{ id: batch, at: now, count: items.length, merged: merged.length, from: preview.stats.from, to: preview.stats.to }, ...imports].slice(0, 20) });
-    toast(`יובאו ${items.length} עסקאות${merged.length ? ` · ${merged.length} מוזגו` : ''}`, { plant: 'success', action: 'ביטול ייבוא', ms: 10000, onAction: () => undoImport(batch) });
+    toast(`יובאו ${items.length} עסקאות${merged.length ? ` · ${merged.length} מוזגו` : ''}${saveBal ? ' · היתרה עודכנה' : ''}`, { plant: 'success', action: 'ביטול ייבוא', ms: 10000, onAction: () => undoImport(batch) });
     location.hash = '#/fin/tx?filter=review';
   }
 
@@ -161,6 +175,7 @@ export async function undoImport(batch) {
   const items = store.all('transactions').filter((t) => t.importBatch === batch);
   const merged = store.all('transactions').filter((t) => t.importMerge?.batch === batch);
   const now = Date.now();
+  for (const a of store.all('anchors').filter((x) => x.importBatch === batch)) await store.put('anchors', { ...a, trashedAt: now });
   await store.putMany('transactions', [...items.map((t) => ({ ...t, trashedAt: now })), ...merged.map(unmergeImported)], { logText: `בוטל ייבוא ${batch}` });
   const s = store.settings();
   await store.put('settings', { ...s, imports: (s.imports || []).filter((i) => i.id !== batch) });

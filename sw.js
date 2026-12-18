@@ -1,5 +1,5 @@
 // PROJECT 30 service worker — generated. Caches the app shell only; never caches API calls or data.
-const VERSION = 'p30-0e7907df3e';
+const VERSION = 'p30-0d47d4fff4';
 const SHELL = [
   "./",
   "./assets/botanical/goals.png",

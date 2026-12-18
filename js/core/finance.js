@@ -261,15 +261,23 @@ export function bankEffect(tx, state) {
   return { date, amount: r2(k.bank * tx.amount) };
 }
 
-// Is the transaction already reflected in the balance the user typed?
+// The calendar day a balance is true for. A balance taken from a bank file is true for the
+// file's last movement day (asOf), not for the moment it was imported.
+export function anchorDateOf(anchor, tz) {
+  return anchor.asOf || isoOfInstant(anchor.at, tz);
+}
+
+// Is the transaction already reflected in the balance (typed, or read from a bank file)?
 export function includedInAnchor(tx, anchor, tz) {
   if (!anchor) return true;
   if (tx.bankIncluded === true) return true;
   if (tx.bankIncluded === false) return false;
-  const aDate = isoOfInstant(anchor.at, tz);
+  const aDate = anchorDateOf(anchor, tz);
   const date = tx.postDate || tx.date;
   if (date < aDate) return true;
   if (date > aDate) return false;
+  // Same day as a file balance: only rows that came from a bank file are inside it.
+  if (anchor.asOf) return /import/.test(tx.source || '');
   return (tx.createdAt || 0) <= anchor.at;
 }
 
@@ -415,7 +423,7 @@ export function forecast(state, { today, horizon, scenario = 'realistic', includ
   const eb = estimatedBalance(state, today);
   if (!eb) return { unknown: true };
   const tz = state.settings.timezone;
-  const anchorDate = isoOfInstant(eb.anchor.at, tz);
+  const anchorDate = anchorDateOf(eb.anchor, tz);
   const sd = state.settings.cycleStartDay;
   const events = [];
 
@@ -574,7 +582,7 @@ export function freeUntilSalary(state, today, { extra = [], scenario = 'realisti
   }
   const end = fc.series.length ? fc.series[fc.series.length - 1].balance : fc.start.balance;
   return {
-    status: 'ok', salaryDate: s1, days: diffDays(today, s1), balance: fc.start.balance, anchorAt: fc.start.anchor.at,
+    status: 'ok', salaryDate: s1, days: diffDays(today, s1), balance: fc.start.balance, anchorAt: fc.start.anchor.at, anchorDate: anchorDateOf(fc.start.anchor, state.settings.timezone), anchorFromFile: !!fc.start.anchor.asOf,
     known: r2(known), estimate: r2(estimate), income: r2(income), extra: r2(extraSum),
     free: fc.min.balance, lowDate: fc.min.date, endBalance: end, lowIsEarlier: fc.min.balance < end - 0.005,
     series: fc.series, events: fc.events, limit: fc.limit, overLimit: !!fc.overLimit,

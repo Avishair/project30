@@ -18,7 +18,7 @@ export function renderFinOverview() {
   const day = diffDays(bs.cycle.start, t) + 1;
   const wide = matchMedia('(min-width: 960px)').matches;
   const M = (v) => h('span', { class: 'money' }, h('bdi', null, fmtMoney(v)));
-  const age = f.anchorAt ? diffDays(isoOfInstant(f.anchorAt, state.settings.timezone), t) : null;
+  const age = f.anchorDate ? diffDays(f.anchorDate, t) : null;
   const updated = age == null ? 'עדיין אין יתרה' : age <= 0 ? 'עודכן היום' : age === 1 ? 'עודכן אתמול' : `עודכן לפני ${age} ימים`;
   const sep = (c) => h('span', { class: 'sep', 'aria-hidden': 'true' }, c);
 
@@ -33,7 +33,7 @@ export function renderFinOverview() {
     h('div', { class: 'bal-row' },
       balNow != null ? h('div', { class: 'bal-amt money' }, h('bdi', null, fmtMoney(balNow))) : h('div', { class: 'fin-missing' }, 'עדיין לא הוזנה יתרה.'),
       h('button', { class: 'link', type: 'button', onclick: () => updateBalance() }, 'עדכון יתרה')),
-    eb ? h('div', { class: 'fin-meta2' }, `לפי העדכון מ-${fmtDate(isoOfInstant(eb.anchor.at, state.settings.timezone))}${eb.movementsSince ? ` ועוד ${eb.movementsSince} תנועות שנרשמו מאז` : ''}`) : null);
+    eb ? h('div', { class: 'fin-meta2' }, `${eb.anchor.asOf ? 'לפי קובץ הבנק, נכון ל-' : 'לפי העדכון מ-'}${fmtDate(F.anchorDateOf(eb.anchor, state.settings.timezone))}${eb.movementsSince ? ` ועוד ${eb.movementsSince} תנועות שנרשמו מאז` : ''}`) : null);
 
   let forecast;
   if (f.status === 'ok') {
