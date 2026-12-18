@@ -63,6 +63,10 @@ const PATHS = {
   eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Zm9.5 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
   eyeOff: 'M3 3l18 18M10.6 5.6A9.9 9.9 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3 3.8M6.3 6.8A16.7 16.7 0 0 0 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2',
   menu: 'M4 7h16M4 12h16M4 17h16',
+  menu2: 'M4.5 9h15M4.5 15h15',
+  card: 'M3.5 6.5h17v11h-17zM3.5 10.5h17M7 14.5h3',
+  checklist: 'M4 6.5l1.8 1.8L9 5M4 14.5l1.8 1.8L9 13M12.5 7h7.5M12.5 15h7.5',
+  arrowDownLeft: 'M17 7 7 17M7 9.5V17h7.5',
   receipt: 'M6 3.5h12v17l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
   idea: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
   balance: 'M4 19h16M6 16V9M10 16V6M14 16v-5M18 16V8',
@@ -153,7 +157,9 @@ export function openSheet(title, build, { onClose } = {}) {
   sheet.addEventListener('touchend', (e) => { if (startY != null) { const dy = e.changedTouches[0].clientY - startY; sheet.style.transform = ''; startY = null; if (dy > 90) close(); } });
   document.body.append(backdrop, sheet);
   document.addEventListener('keydown', onKey);
-  const content = build(api);
+  let content;
+  // A sheet whose content fails to build must not stay on screen as an invisible layer.
+  try { content = build(api); } catch (e) { sheet.remove(); backdrop.remove(); document.removeEventListener('keydown', onKey); throw e; }
   if (content) body.append(content);
   requestAnimationFrame(() => { backdrop.classList.add('open'); sheet.classList.add('open'); });
   sheetStack.push(api);
@@ -178,17 +184,25 @@ export function confirmDialog({ title, text, confirm = 'אישור', danger = fa
 }
 
 let toastEl = null, toastTimer = null;
-export function toast(text, { action, onAction, ms = 3800 } = {}) {
+// A short, non-blocking message. With `plant`, it is the v3 feedback card (only call it after the
+// operation really succeeded). `detail` may hold nodes; amounts inside .money stay hidden in privacy mode.
+export function toast(text, { action, onAction, ms = 3800, plant: plantName, detail } = {}) {
   toastEl?.remove();
   clearTimeout(toastTimer);
-  toastEl = h('div', { class: 'toast', role: 'status' }, h('span', null, text),
-    action ? h('button', { type: 'button', onclick: () => { onAction?.(); hide(); } }, action) : null);
+  const actBtn = action ? h('button', { type: 'button', class: 'toast-act', onclick: () => { onAction?.(); hide(); } }, action) : null;
+  toastEl = plantName
+    ? h('div', { class: 'toast rich', role: 'status' },
+        h('div', { class: 'toast-text' }, h('div', { class: 'toast-title' }, text), detail ? h('div', { class: 'toast-detail' }, detail) : null, actBtn),
+        plant(plantName, { motion: 'success' }))
+    : h('div', { class: 'toast', role: 'status' }, h('span', null, text), actBtn);
   document.body.append(toastEl);
   requestAnimationFrame(() => toastEl?.classList.add('show'));
   const el = toastEl;
   function hide() { el.classList.remove('show'); setTimeout(() => el.remove(), 300); }
   toastTimer = setTimeout(hide, ms);
 }
+// Screens call this on lock or route change so no message outlives its context.
+export function clearToast() { clearTimeout(toastTimer); toastEl?.remove(); toastEl = null; }
 
 export function empty(text, action) {
   return h('div', { class: 'empty' }, h('div', null, text), action || null);
@@ -305,4 +319,10 @@ export function barsChart(bars, { width = 220, height = 110, aria = '' } = {}) {
     svg.append(sv('text', { x: x + bw / 2, y: height - 5, 'font-size': 10.5, 'text-anchor': 'middle', fill: b.current ? '#17191C' : '#565B63', 'font-weight': b.current ? 700 : 400 }, b.label));
   });
   return svg;
+}
+
+// Botanical figure (v3). Decorative only: empty alt, hidden from screen readers, never clickable.
+// motion: 'enter' | 'peek' | 'success' | 'none'. Respects prefers-reduced-motion in CSS.
+export function plant(name, { motion = 'none', className = '' } = {}) {
+  return h('img', { class: `p30-plant ${className}`.trim(), src: `assets/botanical/${name}.png`, alt: '', 'aria-hidden': 'true', decoding: 'async', draggable: 'false', 'data-motion': motion === 'none' ? null : motion });
 }

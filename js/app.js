@@ -3,9 +3,10 @@ import * as db from './data/db.js';
 import * as store from './data/store.js';
 import * as sync from './data/sync.js';
 import * as C from './data/crypto.js';
-import { h, icon, toast, openSheet, closeAllSheets, field, input, relTime } from './ui.js';
+import { h, icon, toast, clearToast, openSheet, closeAllSheets, field, input, relTime, plant } from './ui.js';
 import { quickAdd } from './screens/quickadd.js';
 import { taskSheet } from './screens/tasks.js';
+import { goalSheet } from './screens/goals.js';
 import { thoughtSheet } from './screens/goaldoc.js';
 import { updateBalance } from './screens/finance.js';
 import { fmtMoney, fmtDate } from './core/finance.js';
@@ -274,6 +275,7 @@ export async function lockNow(reason = 'manual', { broadcast = true } = {}) {
   if (broadcast) lockChannel?.postMessage('lock');
   await store.lock();
   closeAllSheets();
+  clearToast();
   root.replaceChildren();
   try { sessionStorage.setItem('p30-locked', reason); } catch { /* storage may be unavailable */ }
   location.replace(location.pathname);
@@ -298,6 +300,10 @@ function startShell() {
     });
     applyPrivacy();
     matchMedia('(min-width: 960px)').addEventListener('change', () => render(true));
+    // While a field has focus on a phone, hide the bottom bar so it never covers what is typed.
+    const isField = (el) => el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !['checkbox', 'radio', 'button', 'submit'].includes(el.type);
+    document.addEventListener('focusin', (e) => document.body.classList.toggle('typing', isField(e.target)));
+    document.addEventListener('focusout', () => setTimeout(() => document.body.classList.toggle('typing', isField(document.activeElement)), 0));
     shellStarted = true;
   }
   render();
@@ -325,28 +331,24 @@ export function render(force = false) {
   catch (e) { console.error(e); main.append(h('div', { class: 'card glass' }, h('div', { class: 'notice red' }, 'שגיאה בהצגת המסך: ' + e.message))); }
   const seg1 = path.split('/')[1] || 'home';
   const top = seg1 === 'fin' ? 'fin' : seg1 === 'tasks' ? 'tasks' : ['goals', 'career', 'suggest'].includes(seg1) ? 'goals' : seg1 === 'home' ? 'home' : 'other';
-  const AREAS = [['#/home', 'home', 'בית', 'home'], ['#/fin', 'fin', 'כסף', 'wallet'], ['#/tasks', 'tasks', 'משימות', 'tasks'], ['#/goals', 'goals', 'מטרות', 'target']];
+  const AREAS = [['#/home', 'home', 'בית', 'home'], ['#/fin', 'fin', 'כסף', 'card'], ['#/tasks', 'tasks', 'משימות', 'checklist'], ['#/goals', 'goals', 'מטרות', 'target']];
   const cur = (name) => (top === name ? 'page' : null);
-  const privacyBtn = () => h('button', { class: 'tool', type: 'button', 'aria-pressed': String(privacyOn()), 'aria-label': privacyOn() ? 'מצב פרטיות פעיל: הצגת סכומים' : 'מצב פרטיות: הסתרת סכומים', onclick: () => { togglePrivacy(); render(true); } }, icon(privacyOn() ? 'eyeOff' : 'eye', 22));
-  const logo = (size) => h('a', { class: 'logo', href: '#/home', 'aria-label': 'PROJECT 30, בית' }, h('img', { src: 'icons/logo.svg', alt: 'PROJECT 30', style: { height: size + 'px' } }));
-  const apphead = h('header', { class: 'apphead' }, logo(34),
-    h('div', { class: 'tools' },
-      h('button', { class: 'tool', type: 'button', 'aria-label': 'חיפוש', onclick: () => openSearch() }, icon('search', 22)),
-      privacyBtn(),
-      h('a', { class: 'tool', href: '#/more', 'aria-label': 'הגדרות, גיבוי וייבוא', 'aria-current': top === 'other' ? 'page' : null }, icon('menu', 22))));
-  const topnav = h('nav', { class: 'topnav', 'aria-label': 'ניווט ראשי' }, logo(44),
-    h('div', { class: 'areas' }, AREAS.map(([href, name, label, ic]) => h('a', { href, 'aria-current': cur(name) }, icon(ic, 18), label))),
-    h('div', { class: 'spacer' }),
-    syncBadge(),
-    h('button', { class: 'search', type: 'button', onclick: () => openSearch() }, icon('search', 18), 'חיפוש בכל המידע', h('kbd', null, '/')),
-    privacyBtn(),
-    h('a', { class: 'tool', href: '#/more', 'aria-label': 'הגדרות, גיבוי וייבוא', title: 'הגדרות, גיבוי וייבוא' }, icon('settings', 20)),
-    h('button', { class: 'add', type: 'button', onclick: () => addMenu() }, icon('plus', 20), 'הוספה'));
-  const tab = ([href, name, label, ic]) => h('a', { href, 'aria-current': cur(name) }, icon(ic, 22), h('span', null, label));
+  const privacyBtn = () => h('button', { class: 'tool', type: 'button', 'aria-pressed': String(privacyOn()), 'aria-label': privacyOn() ? 'מצב פרטיות פעיל: הצגת סכומים' : 'מצב פרטיות: הסתרת סכומים', onclick: () => { togglePrivacy(); render(true); } }, icon(privacyOn() ? 'eyeOff' : 'eye', 24));
+  // v3 wordmark is temporary: shown in the preview only. The live app keeps the approved logo until Avishai approves a change.
+  const logo = () => h('a', { class: 'logo', href: '#/home', 'aria-label': 'PROJECT 30, בית' },
+    CONFIG.preview ? h('span', { class: 'wordmark', 'aria-hidden': 'true' }, h('span', { class: 'wm-p' }, 'PROJECT'), h('span', { class: 'wm-30' }, h('i'), '30')) : h('img', { src: 'icons/logo.svg', alt: 'PROJECT 30' }));
+  const tools = () => h('div', { class: 'tools' },
+    h('button', { class: 'tool', type: 'button', 'aria-label': 'תפריט', 'aria-haspopup': 'dialog', onclick: () => openMenu() }, icon('menu2', 24)),
+    h('button', { class: 'tool', type: 'button', 'aria-label': 'חיפוש', onclick: () => openSearch() }, icon('search', 24)),
+    privacyBtn());
+  const navBtn = ([href, name, label, ic]) => h('a', { class: 'nb', href, 'aria-current': cur(name) }, h('span', { class: 'nb-c' }, icon(ic, 22)), h('span', { class: 'nb-l' }, label));
+  const addBtn = (withLabel) => h('button', { class: 'nb add', type: 'button', 'aria-label': 'הוספה', 'aria-haspopup': 'dialog', onclick: () => addMenu() }, h('span', { class: 'nb-c' }, icon('plus', 24)), withLabel ? h('span', { class: 'nb-l' }, 'הוספה') : null);
+  const apphead = h('header', { class: 'apphead' }, logo(), tools());
+  const topnav = h('header', { class: 'topnav' }, logo(),
+    h('nav', { class: 'areas', 'aria-label': 'ניווט ראשי' }, AREAS.map(navBtn), addBtn(true)),
+    h('div', { class: 'spacer' }), syncBadge(), tools());
   const tabbar = h('nav', { class: 'tabbar', 'aria-label': 'ניווט ראשי' },
-    tab(AREAS[0]), tab(AREAS[1]),
-    h('button', { class: 'add', type: 'button', 'aria-label': 'הוספה', onclick: () => addMenu() }, icon('plus', 26)),
-    tab(AREAS[2]), tab(AREAS[3]));
+    navBtn(AREAS[0]), navBtn(AREAS[1]), addBtn(false), navBtn(AREAS[2]), navBtn(AREAS[3]));
   root.replaceChildren(h('div', { class: 'app' }, topnav, apphead, main, tabbar));
   if (changed) window.scrollTo(0, scrollPos[path] || 0);
   const tabNow = document.querySelector('.tabs [aria-current="page"]');
@@ -364,17 +366,38 @@ function togglePrivacy() {
 
 // ---------- Global add ----------
 // "+" opens a new expense at once (the most common action); the other kinds sit in one row above it.
+// v3: "+" opens "מה נוסיף?" (reference 02-add). Each row opens the existing sheet or screen.
+function listSheet(title, rows, plantName) {
+  return openSheet(title, (api) => {
+    const go = (fn) => () => { api.close(); setTimeout(fn, 60); };
+    api.sheet.classList.add('menu-sheet');
+    return h('div', { class: 'menu-body' },
+      h('div', { class: 'menu-rows' }, rows.map(([ic, label, fn, sub]) => h('button', { class: 'mrow', type: 'button', onclick: go(fn) },
+        ic ? h('span', { class: 'mi' }, icon(ic, 24)) : null, h('span', { class: 'ml' }, label, sub ? h('span', { class: 'ms' }, sub) : null)))),
+      h('div', { class: 'menu-plant' }, plant(plantName, { motion: 'peek' })));
+  });
+}
 export function addMenu() {
-  const api = quickAdd();
-  if (!api) return;
-  const go = (fn) => () => { api.close(); setTimeout(fn, 60); };
-  const chip = (ic, label, fn) => h('button', { type: 'button', class: 'chip', style: { display: 'inline-flex', alignItems: 'center', gap: '6px' }, onclick: go(fn) }, icon(ic, 16), label);
-  api.body.prepend(h('div', { class: 'chips', style: { flexWrap: 'nowrap', overflowX: 'auto', margin: '-4px 0 14px', paddingBottom: '2px' }, 'aria-label': 'הוספה אחרת' },
-    chip('tasks', 'משימה', () => taskSheet(null)),
-    chip('idea', 'מחשבה', () => thoughtSheet(null)),
-    chip('scale', 'בדיקת רכישה', () => { location.hash = '#/fin/afford'; }),
-    chip('import', 'ייבוא', () => { location.hash = '#/fin/import'; }),
-    chip('balance', 'עדכון יתרה', () => updateBalance())));
+  return listSheet('מה נוסיף?', [
+    ['card', 'הוצאה', () => quickAdd()],
+    ['plus', 'הכנסה', () => quickAdd(null, { kind: 'income' })],
+    ['checklist', 'משימה', () => taskSheet(null)],
+    ['target', 'מטרה', () => goalSheet(null)],
+    ['idea', 'מחשבה', () => thoughtSheet(null)],
+    ['balance', 'עדכון יתרה', () => updateBalance()],
+  ], 'menu');
+}
+// v3 menu (reference 01-menu): search, settings, import, backup, privacy & security, then the rest of "more".
+export function openMenu() {
+  const nav = (hash) => () => { location.hash = hash; };
+  return listSheet('תפריט', [
+    [null, 'חיפוש', () => openSearch()],
+    [null, 'הגדרות', nav('#/settings')],
+    [null, 'ייבוא עסקאות', nav('#/fin/import')],
+    [null, 'גיבוי ושחזור', nav('#/backup')],
+    [null, 'פרטיות ואבטחה', nav('#/settings/security')],
+    [null, 'עוד', nav('#/more'), 'סנכרון, היסטוריה, סל מחזור, משוב'],
+  ], 'menu');
 }
 
 // ---------- Global search (in memory, over decrypted data; nothing is indexed or stored) ----------

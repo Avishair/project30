@@ -34,6 +34,7 @@ export function renderSettings() {
   return h('div', null, topbar('הגדרות', { back: '#/more' }),
     navList([
       ['#/settings/general', 'כללי וכספים', 'שם, מחזור תקציב, מינוס, שכר, קרן ביטחון'],
+      ['#/settings/home', 'מסך הבית', 'אילו רכיבים יופיעו ובאיזה סדר'],
       ['#/settings/priorities', 'שלוש העדיפויות', null],
       ['#/fin/budget', 'קטגוריות ותקציב', null],
       ['#/settings/methods', 'אמצעי תשלום', null],

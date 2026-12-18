@@ -57,9 +57,21 @@ async function newDraft() {
   location.hash = `#/goals/doc/edit?id=${d.id}`;
 }
 
-export function thoughtSheet(t) {
-  openSheet('מחשבה', (api) => {
-    const ta = h('textarea', { class: 'input', rows: 6, style: { fontSize: '17px' } }, t.body);
+export function thoughtSheet(t0) {
+  // Called with no thought (from "+"), it records a new one; empty text saves nothing.
+  const isNew = !t0;
+  const t = t0 || { id: uid('th'), type: 'thought', body: '', status: 'draft' };
+  openSheet(isNew ? 'מחשבה חדשה' : 'מחשבה', (api) => {
+    const ta = h('textarea', { class: 'input', rows: 6, style: { fontSize: '17px' }, autofocus: isNew }, t.body);
+    if (isNew) {
+      return h('div', null, h('div', { class: 'field' }, ta),
+        h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: async () => {
+          const body = ta.value.trim();
+          if (!body) { api.close(); return; }
+          await store.put('docs', { ...t, body });
+          api.close(); toast('המחשבה נשמרה', { plant: 'success', action: 'ביטול', onAction: () => store.trash('docs', t.id) });
+        } }, 'שמירה')));
+    }
     return h('div', null, h('div', { class: 'field' }, ta),
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn', onclick: async () => { await store.put('docs', { ...t, body: ta.value.trim() }); api.close(); } }, 'שמירה'),

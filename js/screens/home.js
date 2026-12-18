@@ -1,9 +1,11 @@
-// Home: "מה קורה היום?" - a snapshot, not a report. One strong number, what needs attention,
-// what is on the agenda, the road so far, one insight. Everything links to its full screen.
+// Home: "מה קורה היום?" - Botanical Editorial v3 (stage 1 of the v3 brief).
+// One open financial area with the home plant, one dominant action (purchase check), two quiet
+// actions, then what is on the agenda. Every number comes from the existing engine (F.*);
+// nothing here computes money on its own. Sections below the fold follow settings.homeWidgets.
 import * as store from '../data/store.js';
 import * as F from '../core/finance.js';
 import { diffDays, addDays, isoOfInstant } from '../core/dates.js';
-import { h, icon, fmtMoney, fmtDate, barsChart } from '../ui.js';
+import { h, icon, fmtMoney, fmtDate, barsChart, plant } from '../ui.js';
 import { S, today } from './common.js';
 import { updateBalance } from './finance.js';
 import { quickAdd } from './quickadd.js';
@@ -14,69 +16,99 @@ import { visibleInsights } from '../core/insights.js';
 const M = (v) => h('span', { class: 'money' }, fmtMoney(v));
 const dateLong = () => new Date().toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' });
 
-export function hero(state, t) {
-  const f = F.freeUntilSalary(state, t, { scenario: 'conservative' });
-  if (f.status !== 'ok') return emptyHero(state, f.status);
-  const tz = state.settings.timezone;
-  const anchorDay = isoOfInstant(f.anchorAt, tz);
-  const age = diffDays(anchorDay, t);
-  const updated = age <= 0 ? `עודכן היום ${new Date(f.anchorAt).toTimeString().slice(0, 5)}` : age === 1 ? 'היתרה עודכנה אתמול' : `היתרה עודכנה לפני ${age} ימים`;
-  const tiles = h('div', { class: 'tiles' },
-    tile('עו״ש היום', f.balance), tile('חיובים ידועים', f.known + (f.income || 0), f.income ? `כולל הכנסה צפויה ${fmtMoney(f.income)}` : null), tile('אומדן הוצאות', f.estimate));
-  const foot = h('div', { class: 'foot' }, updated, f.lowIsEarlier ? ` · הנקודה הנמוכה ב-${fmtDate(f.lowDate)}` : '', ' · אומדן שמרני');
-  if (f.free >= 0) {
-    return h('a', { class: 'hero', href: '#/fin', 'aria-label': `פנוי עד המשכורת ${fmtMoney(f.free)}` },
-      h('div', { class: 'label' }, h('span', null, 'פנוי עד המשכורת'), h('span', { class: 'tag' }, 'אומדן')),
-      h('div', { class: 'value money' }, fmtMoney(f.free)),
-      h('div', { class: 'sub' }, `משכורת ב-${fmtDate(f.salaryDate)} · עוד ${f.days} ימים`),
-      tiles, foot,
-      age > 7 ? h('div', { class: 'sub', style: { marginTop: '8px', fontWeight: 600 } }, 'כדאי לעדכן יתרה או לייבא, כדי שהמספר יהיה מדויק.') : null);
-  }
-  return h('section', { class: 'hero ink', 'aria-label': 'פער צפוי עד המשכורת' },
-    h('div', { class: 'label' }, h('span', null, 'פער צפוי עד המשכורת'), h('span', { class: 'tag' }, 'אומדן')),
-    h('div', { class: 'value money' }, fmtMoney(f.free)),
-    h('div', { class: 'sub' }, `לפי הנתונים${age <= 0 ? ' שעודכנו היום' : age === 1 ? ' מאתמול' : ` מלפני ${age} ימים`}, הכסף לא מספיק עד המשכורת ב-${fmtDate(f.salaryDate)}. מסגרת המינוס לא נספרת ככסף פנוי.`),
-    tiles, foot,
-    h('a', { class: 'cta', href: '#/fin/budget' }, 'מה אפשר להזיז? בדיקת התאמה'));
+// The visible/ordered list the user set in Settings > Home screen (kept since 1.2).
+function widgetPrefs(state) {
+  const list = (state.settings.homeWidgets || []).filter((w) => HOME_WIDGETS[w.id]);
+  const vis = (id) => { const w = list.find((x) => x.id === id); return w ? w.visible !== false : true; };
+  const order = (id) => { const i = list.findIndex((x) => x.id === id); return i < 0 ? 99 : i; };
+  return { vis, order };
 }
-function tile(k, v, title) { return h('div', { class: 'tile', title: title || null }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, M(v))); }
 
-function emptyHero(state, status) {
+// ---------- Financial area ----------
+function finance(state, t, pref) {
+  const f = F.freeUntilSalary(state, t, { scenario: 'conservative' });
+  if (f.status !== 'ok') return emptyFinance(state, f.status);
+  const tz = state.settings.timezone;
+  const age = diffDays(isoOfInstant(f.anchorAt, tz), t);
+  const updated = age <= 0 ? 'עודכן היום' : age === 1 ? 'עודכן אתמול' : `עודכן לפני ${age} ימים`;
+  const negative = f.free < 0;
+  const showFree = pref.vis('projected');
+  const amountText = fmtMoney(f.free);
+  const amount = h('div', { class: `amount money${amountText.length > 8 ? ' long' : ''}${amountText.length > 10 ? ' xlong' : ''}` }, h('bdi', null, amountText));
+  const top = h('div', { class: 'fin-top' },
+    h('div', { class: 'fin-text' },
+      h('div', { class: 'fin-label' }, negative ? 'פער צפוי עד המשכורת' : 'פנוי עד המשכורת'),
+      showFree ? amount : null,
+      h('div', { class: 'fin-meta' }, h('span', { class: 'nw' }, `משכורת ב-${fmtDate(f.salaryDate)}`), h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), h('span', { class: 'nw' }, `עוד ${f.days} ימים`)),
+      h('div', { class: 'fin-meta2' }, 'אומדן', h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'), updated, f.lowIsEarlier ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'), `הנקודה הנמוכה ב-${fmtDate(f.lowDate)}`] : null)),
+    h('div', { class: 'fin-plant' }, plant('home', { motion: 'enter' })));
+  const cell = (k, v, id) => (pref.vis(id) ? h('div', { class: 'cell' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, M(v))) : null);
+  const formula = h('div', { class: 'formula', role: 'group', 'aria-label': 'איך מחושב הסכום' },
+    cell('יתרת עו״ש', f.balance, 'balance'),
+    cell('חיובים', f.known + (f.income || 0), 'projected'),
+    cell('הוצאות צפויות', f.estimate, 'projected'));
+  const notes = [];
+  if (negative) notes.push(h('p', { class: 'fin-note' }, 'לפי הנתונים, הכסף לא מספיק עד המשכורת. מסגרת המינוס לא נספרת ככסף פנוי. ', h('a', { class: 'link', href: '#/fin/budget' }, 'מה אפשר להזיז?')));
+  if (f.income) notes.push(h('p', { class: 'fin-note' }, 'החיובים כוללים הכנסה צפויה של ', M(f.income), '.'));
+  if (age > 7) notes.push(h('p', { class: 'fin-note' }, 'היתרה לא עודכנה כבר זמן מה, כך שהאומדן פחות מדויק. ', h('button', { class: 'link', type: 'button', onclick: () => updateBalance() }, 'עדכון יתרה')));
+  return h('section', { class: `fin${negative ? ' negative' : ''}`, 'aria-label': negative ? 'פער צפוי עד המשכורת' : 'פנוי עד המשכורת' },
+    h('a', { class: 'fin-link', href: '#/fin', 'aria-label': `${negative ? 'פער צפוי' : 'פנוי'} עד המשכורת: ${amountText}. למסך הכסף` }), top, formula, notes);
+}
+
+// No balance or no salary date: say what is missing, never show 0 instead.
+function emptyFinance(state, status) {
   const hasBalance = (state.anchors || []).length > 0;
   const hasSalary = (state.recurring || []).some((r) => r.active && r.isSalary);
   const hasTx = (state.transactions || []).length > 0;
-  const step = (n, done, label, action) => h(typeof action === 'string' ? 'a' : 'button', { class: 'row', type: typeof action === 'string' ? null : 'button', href: typeof action === 'string' ? action : null, onclick: typeof action === 'function' ? action : null, style: { padding: '12px 0' } },
-    h('span', { class: 'num', style: { color: done ? '#2E7D4F' : '#2849D6', fontWeight: 700, width: '22px' } }, done ? '✓' : String(n)),
-    h('span', { class: 'grow', style: { textDecoration: done ? 'line-through' : 'none', color: done ? '#565B63' : null } }, label), icon('chevron', 16));
-  const doneCount = [hasBalance, hasSalary, hasTx].filter(Boolean).length;
-  return h('section', { class: 'empty-hero', 'aria-label': 'אין עדיין מספיק נתונים' },
-    h('div', { class: 'muted', style: { fontSize: '15px' } }, 'פנוי עד המשכורת'),
-    h('div', { style: { fontSize: '22px', fontWeight: 700, lineHeight: 1.3, marginTop: '4px' } }, 'אין עדיין מספיק נתונים לחישוב מדויק.'),
-    h('div', { class: 'small muted', style: { marginTop: '4px' } }, status === 'nosalary' ? 'חסר מועד משכורת.' : 'חסרה יתרה עדכנית.', ' ', h('span', { class: 'num' }, `${doneCount}/3`)),
-    h('div', { class: 'list', style: { marginTop: '8px', borderTop: '1px solid var(--line)' } },
+  const step = (n, done, label, action) => h(typeof action === 'string' ? 'a' : 'button', { class: `step${done ? ' done' : ''}`, type: typeof action === 'string' ? null : 'button', href: typeof action === 'string' ? action : null, onclick: typeof action === 'function' ? action : null },
+    h('span', { class: 'n num', 'aria-hidden': 'true' }, done ? '✓' : String(n)), h('span', { class: 'grow' }, label, done ? h('span', { class: 'sr-only' }, ' (בוצע)') : null), icon('chevron', 16));
+  return h('section', { class: 'fin empty', 'aria-label': 'אין עדיין מספיק נתונים' },
+    h('div', { class: 'fin-top' },
+      h('div', { class: 'fin-text' },
+        h('div', { class: 'fin-label' }, 'פנוי עד המשכורת'),
+        h('div', { class: 'fin-missing' }, 'אין עדיין מספיק נתונים לחישוב.'),
+        h('div', { class: 'fin-meta2' }, status === 'nosalary' ? 'חסר מועד משכורת.' : 'חסרה יתרה עדכנית.')),
+      h('div', { class: 'fin-plant' }, plant('home', { motion: 'enter' }))),
+    h('div', { class: 'steps' },
       step(1, hasBalance, 'עדכון יתרת העו״ש', () => updateBalance()),
       step(2, hasSalary, 'מועד וסכום המשכורת', '#/fin/commit'),
       step(3, hasTx, 'ייבוא עסקאות מהבנק או מהאשראי', '#/fin/import')));
 }
 
-function actions(desktop) {
-  return h('div', { class: `actions${desktop ? ' col' : ''}` },
-    h('a', { class: 'action dark', href: '#/fin/afford' }, icon('scale', 22), h('span', null, 'בדיקת רכישה', desktop ? h('span', { class: 's', style: { display: 'block' } }, 'מה קורה אם אקנה?') : null)),
-    h('button', { class: 'action', type: 'button', onclick: () => quickAdd() }, icon('receipt', 22), h('span', null, 'הוספת הוצאה', desktop ? h('span', { class: 's', style: { display: 'block' } }, 'N מכל מסך') : null)),
-    h('a', { class: 'action', href: '#/fin/import' }, icon('import', 22), h('span', null, 'ייבוא עסקאות', desktop ? h('span', { class: 's', style: { display: 'block' } }, 'קובץ מהבנק או מהאשראי') : null)));
+// ---------- Actions: one dominant, two quiet ----------
+const purchaseMark = () => {
+  const s = (tag, a) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in a) el.setAttribute(k, a[k]); return el; };
+  const svg = s('svg', { viewBox: '0 0 120 90', width: '120', height: '90', 'aria-hidden': 'true', focusable: 'false', class: 'pmark' });
+  svg.append(
+    s('path', { d: 'M38 10 A26 26 0 0 0 38 62 Z', fill: '#fff' }),
+    s('circle', { cx: '38', cy: '36', r: '26', fill: 'none', stroke: 'rgba(255,255,255,.55)', 'stroke-width': '1.2' }),
+    s('path', { d: 'M74 26 A26 26 0 0 1 74 78 Z', fill: '#fff' }),
+    s('circle', { cx: '74', cy: '52', r: '26', fill: 'none', stroke: 'rgba(255,255,255,.55)', 'stroke-width': '1.2' }),
+    s('line', { x1: '12', y1: '80', x2: '100', y2: '8', stroke: 'rgba(255,255,255,.85)', 'stroke-width': '1.4' }));
+  return svg;
+};
+function actions() {
+  return h('div', { class: 'home-actions' },
+    h('a', { class: 'purchase p30-action', href: '#/fin/afford' },
+      h('span', { class: 'ptext' }, h('span', { class: 'pt' }, 'בדיקת רכישה'), h('span', { class: 'ps' }, 'מה יקרה אם אקנה?'), h('span', { class: 'pa', 'aria-hidden': 'true' }, icon('arrowDownLeft', 22))),
+      purchaseMark()),
+    h('div', { class: 'quiet' },
+      h('button', { class: 'qa p30-action', type: 'button', onclick: () => quickAdd() }, icon('plus', 22), 'הוספת הוצאה'),
+      h('a', { class: 'qa p30-action', href: '#/fin/import' }, icon('download', 22), 'ייבוא עסקאות')));
 }
 
+// ---------- Below the fold ----------
 function attention(state, t) {
   const al = F.alerts(state, t);
   const order = { danger: 0, warn: 1, info: 2, ok: 3 };
   const items = al.filter((a) => a.type !== 'backup' || al.length < 3).sort((a, b) => order[a.level] - order[b.level]).slice(0, 3);
   const review = state.transactions.filter((x) => x.needsReview).length;
   if (!items.length && !review) return null;
-  const dot = (l) => (l === 'danger' ? 'red' : l === 'warn' ? 'amber' : 'blue');
-  return [h('h2', { class: 'section-title' }, 'דורש תשומת לב'),
-    h('section', { class: 'card glass list', style: { padding: 0 } },
-      items.map((a) => h('a', { class: 'row', href: a.to }, h('span', { class: `dot-i ${dot(a.level)}` }), h('span', { class: 'grow' }, a.text), icon('chevron', 16))),
-      review ? h('a', { class: 'row', href: '#/fin/tx?filter=review' }, h('span', { class: 'dot-i' }), h('span', { class: 'grow' }, `${review} עסקאות מחכות לסיווג`), h('span', { class: 'link' }, 'לסיווג')) : null)];
+  const lvl = { danger: ['red', 'דחוף'], warn: ['amber', 'לשים לב'], info: ['blue', 'מידע'] };
+  return h('section', { class: 'hsec', 'aria-labelledby': 'h-att' }, h('h2', { class: 'hsec-title', id: 'h-att' }, 'דורש תשומת לב'),
+    h('div', { class: 'rows' },
+      items.map((a) => { const [c, word] = lvl[a.level] || lvl.info; return h('a', { class: 'hrow', href: a.to }, h('span', { class: `dot-i ${c}`, 'aria-hidden': 'true' }), h('span', { class: 'sr-only' }, word + ': '), h('span', { class: 'grow' }, a.text), icon('chevron', 16)); }),
+      review ? h('a', { class: 'hrow', href: '#/fin/tx?filter=review' }, h('span', { class: 'dot-i', 'aria-hidden': 'true' }), h('span', { class: 'grow' }, `${review} עסקאות מחכות לסיווג`), icon('chevron', 16)) : null));
 }
 
 function agenda(t) {
@@ -84,18 +116,39 @@ function agenda(t) {
   const weekAgo = Date.now() - 7 * 86400000;
   const postponed = items.filter((it) => it.kind === 'task' && !it.done && (it.ref.postponements || []).some((p) => (p.at || 0) >= weekAgo)).length;
   const overdue = items.filter((it) => !it.done && !it.cancelled && it.date && it.date < t).length;
-  const dated = upcomingItems(4);
-  const loose = items.filter((it) => it.kind === 'task' && !it.done && !it.cancelled && !it.date).sort((a, b) => a.priority - b.priority).slice(0, 2);
+  const dated = upcomingItems(3);
+  const loose = dated.length >= 3 ? [] : items.filter((it) => it.kind === 'task' && !it.done && !it.cancelled && !it.date).sort((a, b) => a.priority - b.priority).slice(0, 3 - dated.length);
   const overload = postponed >= 3 || overdue >= 3;
-  return [h('h2', { class: 'section-title' }, 'על הפרק', h('a', { class: 'link', href: '#/tasks' }, 'כל המשימות')),
-    overload ? h('div', { class: 'notice amber mb' },
-      h('div', { style: { fontWeight: 600 } }, postponed >= 3 ? `נדחו ${postponed} משימות השבוע. לצמצם את המיקוד?` : `${overdue} משימות באיחור. לצמצם את המיקוד?`),
-      h('div', { class: 'small' }, 'אפשר להעביר את הלא דחופות לשבוע הבא. שום דבר לא משתנה בלי אישור.'),
-      h('a', { class: 'btn small mt', href: '#/tasks?view=overdue' }, 'לעבור על המשימות')) : null,
-    h('section', { class: 'card glass list', style: { padding: 0 } },
-      dated.length ? [h('div', { class: 'sublabel' }, 'מועדים'), dated.map((it) => taskRow(it, t))] : null,
-      loose.length ? [h('div', { class: 'sublabel' }, 'בלי תאריך, אם יש זמן'), loose.map((it) => taskRow(it, t))] : null,
-      !dated.length && !loose.length ? h('div', { style: { padding: '16px' } }, h('div', { style: { fontWeight: 600 } }, 'קצת מרווח לנשימה.'), h('div', { class: 'small muted' }, 'אין משימות להיום.')) : null)];
+  return h('section', { class: 'hsec', 'aria-labelledby': 'h-agenda' },
+    h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title', id: 'h-agenda' }, 'על הפרק'), h('a', { class: 'link', href: '#/tasks' }, 'לכל המשימות')),
+    overload ? h('div', { class: 'hnote' },
+      h('div', null, postponed >= 3 ? `נדחו ${postponed} משימות השבוע. לצמצם את המיקוד?` : `${overdue} משימות באיחור. לצמצם את המיקוד?`),
+      h('a', { class: 'link', href: '#/tasks?view=overdue' }, 'לעבור על המשימות')) : null,
+    dated.length || loose.length
+      ? h('div', { class: 'rows tasks-rows' }, dated.map((it) => taskRow(it, t)), loose.map((it) => taskRow(it, t)))
+      : h('p', { class: 'fin-meta2' }, 'אין משימות להיום.'));
+}
+
+function focusGoal(state, t, desktop) {
+  const g = state.goals.filter((x) => x.status === 'active').sort((a, b) => (a.priority || 99) - (b.priority || 99))[0];
+  if (!g) return null;
+  const m = F.goalMetric(g, state, t);
+  const money = g.unit === 'money' || ['emergency_fund', 'net_salary', 'gross_salary', 'overdraft'].includes(g.metricSource);
+  const fmtV = (v) => (v == null ? '-' : money ? fmtMoney(v) : String(v));
+  const ms = g.milestones || [];
+  const next = ms.filter((x) => !x.done).sort((a, b) => ((a.date || '9') < (b.date || '9') ? -1 : 1))[0];
+  return h('section', { class: 'hsec goal', 'aria-labelledby': 'h-goal' },
+    h('div', { class: 'hsec-head' }, h('h2', { class: 'hsec-title', id: 'h-goal' }, 'מטרה במיקוד'), h('a', { class: 'link', href: '#/goals' }, 'לכל המטרות')),
+    h('div', { class: 'goal-body' },
+      h('div', { class: 'grow' },
+        h('div', { class: 'goal-name' }, g.name),
+        m.pct != null
+          ? [h('div', { class: 'goal-val' }, h('span', { class: money ? 'money' : 'num' }, h('bdi', null, fmtV(m.current)))),
+            h('div', { class: 'fin-meta2' }, 'מתוך ', h('span', { class: money ? 'money' : 'num' }, h('bdi', null, fmtV(m.target)))),
+            h('div', { class: 'gbar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(m.pct * 100)), 'aria-label': `התקדמות ${g.name}` }, h('span', { style: { width: `${Math.round(m.pct * 100)}%` } }))]
+          : h('div', { class: 'fin-meta2' }, g.metricSource === 'none' || !g.metricSource ? 'מטרה איכותית, נמדדת באבני הדרך' : 'אין עדיין ערך נוכחי או יעד מספרי'),
+        next ? h('div', { class: 'goal-next' }, 'הצעד הבא: ', next.title || next.text || '', next.date ? ` · ${fmtDate(next.date)}` : '') : null),
+      desktop ? h('div', { class: 'goal-plant' }, plant('goals', { motion: 'none' })) : null));
 }
 
 function road(state, t) {
@@ -120,47 +173,60 @@ function road(state, t) {
     ? (diff <= 0 ? ['עד היום במחזור הוצאת על גמישות ', M(nowV), ', פחות ב-', M(-diff), ' מהמחזור הקודם באותה נקודה.'] : ['עד היום במחזור הוצאת על גמישות ', M(nowV), ', יותר ב-', M(diff), ' מהמחזור הקודם באותה נקודה.'])
     : ['עד היום במחזור הוצאת על גמישות ', M(nowV), '.'];
   const done = allItems().filter((it) => it.done && (it.ref.completedAt || it.ref.doneAt || 0) >= Date.now() - 7 * 86400000).length;
-  return [h('h2', { class: 'section-title' }, 'הדרך שעברת'),
-    h('section', { class: 'card glass' },
-      h('div', { style: { display: 'flex', gap: '14px', alignItems: 'flex-end' } },
-        h('div', { class: 'grow' }, h('div', { style: { fontSize: '15px', lineHeight: 1.5 } }, sentence), h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, 'הוצאות גמישות לפי מחזור משכורת, מנתונים שנרשמו')),
-        barsChart(bars, { width: 170, height: 100, aria: 'הוצאות גמישות לפי מחזור' })),
-      done ? h('div', { class: 'small', style: { marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--line)' } }, `השבוע הושלמו ${done} משימות ואבני דרך.`) : null)];
+  return h('section', { class: 'hsec', 'aria-labelledby': 'h-road' }, h('h2', { class: 'hsec-title', id: 'h-road' }, 'הדרך שעברת'),
+    h('div', { class: 'road' },
+      h('div', { class: 'grow' }, h('p', { class: 'road-text' }, sentence), h('div', { class: 'fin-meta2' }, 'הוצאות גמישות לפי מחזור משכורת, מנתונים שנרשמו'),
+        done ? h('div', { class: 'fin-meta2' }, `השבוע הושלמו ${done} משימות ואבני דרך.`) : null),
+      barsChart(bars, { width: 170, height: 100, aria: 'הוצאות גמישות לפי מחזור' })));
 }
 
 function insight(state, t) {
   const recs = visibleInsights({ ...state, tasks: store.all('tasks'), career: store.all('career') }, t, store.all('decisions'));
   if (!recs.length) return null;
-  return h('a', { class: 'notice blue', href: '#/suggest', style: { display: 'flex', gap: '12px', alignItems: 'center', textDecoration: 'none', marginTop: '14px', padding: '16px' } },
-    h('span', { class: 'grow' },
-      h('span', { style: { display: 'block', fontSize: '13px', fontWeight: 700, color: '#2849D6' } }, 'רגע, יש פה משהו מעניין.'),
-      h('span', { style: { display: 'block', fontSize: '15px', marginTop: '2px', color: '#17191C' } }, recs[0].title),
-      h('span', { style: { display: 'block', fontSize: '13px', marginTop: '4px', color: '#3A3F47' } }, recs.length > 1 ? `ועוד ${recs.length - 1} המלצות` : 'להמלצה המלאה')),
-    icon('chevron', 18));
+  return h('section', { class: 'hsec', 'aria-labelledby': 'h-ins' }, h('h2', { class: 'hsec-title', id: 'h-ins' }, 'תובנה'),
+    h('a', { class: 'hrow insight', href: '#/suggest' }, h('span', { class: 'grow' }, h('span', { class: 'ins-t' }, recs[0].title),
+      h('span', { class: 'fin-meta2' }, recs.length > 1 ? `ועוד ${recs.length - 1} המלצות` : 'להמלצה המלאה')), icon('chevron', 16)));
 }
 
 export function renderHome() {
   const state = S();
   const t = today();
+  const pref = widgetPrefs(state);
+  const head = h('header', { class: 'home-head' }, h('div', { class: 'kicker' }, dateLong()), h('h1', null, 'מה קורה היום?'));
   const isEmpty = !state.categories.length && !state.anchors.length && !state.transactions.length;
-  const head = h('header', { class: 'topbar' },
-    h('div', null, h('div', { class: 'kicker' }, dateLong()), h('h1', null, 'מה קורה היום?')));
   if (isEmpty) {
-    return h('div', null, head, emptyHero(state, 'nobalance'),
-      h('section', { class: 'card glass mt' }, h('div', { style: { fontWeight: 600 } }, 'רוצה לראות איך זה נראה עם נתונים?'),
-        h('p', { class: 'small muted', style: { margin: '4px 0 12px' } }, 'אפשר לטעון נתוני ניסיון ולמחוק אותם אחר כך, או לייבא את קובץ נתוני הפתיחה.'),
-        h('a', { class: 'btn small secondary', href: '#/settings/data' }, 'נתוני ניסיון או נתוני פתיחה')));
+    return h('div', { class: 'home' }, head, emptyFinance(state, 'nobalance'),
+      h('p', { class: 'fin-note' }, 'רוצה לראות איך זה נראה עם נתונים? ', h('a', { class: 'link', href: '#/settings/data' }, 'נתוני ניסיון או נתוני פתיחה')));
   }
   const wide = matchMedia('(min-width: 960px)').matches;
+  // Lower sections in the user's order; a hidden widget is not shown.
+  const lower = [['attention', () => attention(state, t)], ['tasks', () => agenda(t)], ['goals', () => focusGoal(state, t, wide)], ['insight', () => insight(state, t)]]
+    .filter(([id]) => pref.vis(id)).sort((a, b) => pref.order(a[0]) - pref.order(b[0])).map(([, fn]) => fn()).filter(Boolean);
+  const roadEl = road(state, t);
+  const fin = finance(state, t, pref);
+  queueMicrotask(() => fitHero());
   if (wide) {
-    return h('div', null, head,
-      h('div', { class: 'dgrid' },
-        h('div', { class: 's8' }, hero(state, t)),
-        h('div', { class: 's4' }, actions(true)),
-        h('div', { class: 's4' }, attention(state, t) || [h('h2', { class: 'section-title' }, 'דורש תשומת לב'), h('section', { class: 'card glass small muted' }, 'אין כרגע משהו שדורש פעולה.')]),
-        h('div', { class: 's4' }, agenda(t)),
-        h('div', { class: 's4' }, road(state, t), insight(state, t))));
+    return h('div', { class: 'home wide' }, head,
+      h('div', { class: 'home-top' }, fin, actions()),
+      h('div', { class: 'home-lower' }, lower, roadEl));
   }
-  return h('div', null, head, hero(state, t), actions(false), attention(state, t), agenda(t), road(state, t), insight(state, t));
+  return h('div', { class: 'home' }, head, fin, actions(), lower, roadEl);
 }
+
+// Keeps the amount, the ₪ sign and the plant from overlapping: shrink the plant to 72px,
+// then hide only the plant, then step the amount down. Runs after layout and on resize.
+export function fitHero() {
+  const top = document.querySelector('.fin .fin-top');
+  const amt = top?.querySelector('.amount');
+  if (!top || !top.isConnected) return;
+  top.classList.remove('plant-small', 'plant-off');
+  if (amt) amt.style.fontSize = '';
+  const over = () => (amt ? amt.scrollWidth > amt.clientWidth + 1 : false) || top.scrollWidth > top.clientWidth + 1;
+  if (over()) top.classList.add('plant-small');
+  if (over()) top.classList.add('plant-off');
+  let guard = 0;
+  while (amt && over() && guard++ < 20) amt.style.fontSize = `${Math.max(28, parseFloat(getComputedStyle(amt).fontSize) - 4)}px`;
+}
+let fitBound = false;
+if (!fitBound && typeof window !== 'undefined') { fitBound = true; window.addEventListener('resize', () => requestAnimationFrame(fitHero)); }
 export { HOME_WIDGETS };

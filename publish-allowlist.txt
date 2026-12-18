@@ -1,5 +1,9 @@
 # Only these files are published by the deploy workflow.
 sw.js
+assets/botanical/goals.png
+assets/botanical/home.png
+assets/botanical/menu.png
+assets/botanical/success.png
 config.js
 css/app.css
 fonts/OFL-Heebo.txt

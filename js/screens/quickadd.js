@@ -39,7 +39,7 @@ export function quickAdd(existing = null, preset = {}) {
   const hist = merchantHistory(state);
   let suggestedCat = null;
 
-  return openSheet(existing ? 'עריכת עסקה' : 'הוצאה חדשה', (api) => {
+  return openSheet(existing ? 'עריכת עסקה' : preset.kind === 'income' ? 'הכנסה חדשה' : 'הוצאה חדשה', (api) => {
     const amount = amountInput({ class: 'input amount', placeholder: '0', 'aria-label': 'סכום בשקלים', value: tx.amount ?? '', autofocus: true });
     const merchant = input({ placeholder: 'בית עסק או תיאור', value: tx.merchant || '', list: 'merchants-dl', autocomplete: 'off' });
     const dl = h('datalist', { id: 'merchants-dl' }, [...hist.values()].slice(-80).map((x) => h('option', { value: x.name })));
@@ -195,7 +195,10 @@ async function afterSave(saved, existing, suggestedCat, state) {
     const res = await learn([saved]);
     if (res.rulesAdded || res.autoClassified) { toast(`ההוצאה נשמרה · ${res.rulesAdded ? 'בפעם הבאה תסווג אוטומטית' : ''}${res.autoClassified ? ` · סווגו עוד ${res.autoClassified}` : ''}`, { action: 'ביטול הכלל', ms: 6000, onAction: () => res.undo() }); return; }
   }
-  toast('ההוצאה נשמרה', { action: 'ביטול', onAction: () => store.purge('transactions', [saved.id]) });
+  const catName = state.categories.find((c) => c.id === saved.categoryId)?.name;
+  toast(saved.kind === 'income' ? 'ההכנסה נשמרה' : saved.kind === 'expense' ? 'ההוצאה נשמרה' : 'התנועה נשמרה', {
+    plant: 'success', ms: 5000, action: 'ביטול', onAction: () => store.purge('transactions', [saved.id]),
+    detail: [h('span', { class: 'money' }, h('bdi', null, fmtMoney(saved.amount))), catName ? ` · ${catName}` : null] });
 }
 
 export async function confirmDelete(text) { return confirmDialog({ title: 'מחיקה', text, confirm: 'מחיקה', danger: true }); }
